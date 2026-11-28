@@ -116,6 +116,15 @@ contract JobMarketTest is Test {
         _post(market, F.CATEGORY, F.VEHICLE_COMMITMENT);
     }
 
+    function test_RevertWhen_ProofIsRelabelledWithAnotherTimestamp() public {
+        // A stale proof cannot be refreshed by swapping its `now` public input.
+        JobMarket.OwnershipProof memory proof = _proof();
+        proof.timestamp = F.NOW + 30;
+        vm.prank(client);
+        vm.expectRevert(JobMarket.InvalidOwnershipProof.selector);
+        market.postJob(F.CATEGORY, F.VEHICLE_COMMITMENT, DESCRIPTION_HASH, DESCRIPTION_CID, PUBLIC_SUMMARY, proof);
+    }
+
     function test_RevertWhen_ProofTimestampIsInTheFuture() public {
         vm.warp(F.NOW - 1);
         vm.prank(client);

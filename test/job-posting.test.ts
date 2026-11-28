@@ -151,6 +151,7 @@ describe("Client posts and cancels a Job", () => {
   let price: bigint;
   let descriptionKey: string;
   let txHash: Hex;
+  let approveHash: Hex;
 
   it("pins only ciphertext via the IPFS proxy, then posts the Job on chain with an ownership proof", async () => {
     const unauthenticated = await uploadToIpfs(new Request("http://localhost/api/ipfs", { method: "POST", body: "x" }));
@@ -180,7 +181,7 @@ describe("Client posts and cancels a Job", () => {
 
     price = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "categoryPrice", args: [0] });
     await send(CLIENT, { address: meurc, abi: mockEurcAbi, functionName: "faucet", chain: null });
-    await send(CLIENT, { address: meurc, abi: mockEurcAbi, functionName: "approve", args: [jobMarket, price], chain: null });
+    approveHash = await send(CLIENT, { address: meurc, abi: mockEurcAbi, functionName: "approve", args: [jobMarket, price], chain: null });
     txHash = await send(CLIENT, {
       address: jobMarket,
       abi: jobMarketAbi,
@@ -204,6 +205,9 @@ describe("Client posts and cancels a Job", () => {
     await expect(
       recordPostedJob(tokens.stranger, { txHash, location: "Ilica 242, Zagreb", descriptionKey })
     ).rejects.toThrow(/client/i);
+    await expect(
+      recordPostedJob(tokens.client, { txHash: approveHash, location: "Ilica 242, Zagreb", descriptionKey })
+    ).rejects.toThrow(/JobPosted/);
 
     const recorded = await recordPostedJob(tokens.client, { txHash, location: "Ilica 242, Zagreb", descriptionKey });
     expect(recorded).toMatchObject({ onChainJobId: Number(jobId), status: "OPEN", price: price.toString() });
@@ -216,6 +220,13 @@ describe("Client posts and cancels a Job", () => {
       location: "Ilica 242, Zagreb",
       latitude: 45.8128,
       longitude: 15.9452,
+    });
+
+    // Recording again must not replace the key that decrypts the pinned ciphertext.
+    await recordPostedJob(tokens.client, { txHash, location: "Split", descriptionKey: "B".repeat(43) + "=" });
+    expect(await prisma.job.findUniqueOrThrow({ where: { onChainJobId: Number(jobId) } })).toMatchObject({
+      descriptionKey,
+      location: "Ilica 242, Zagreb",
     });
 
     const onChain = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "getJob", args: [jobId] });
