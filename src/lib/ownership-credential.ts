@@ -12,6 +12,10 @@ export const OWNERSHIP_ARTIFACT_PATHS = {
   vkey: "/circuits/ownershipCredential.vkey.json",
 } as const;
 
+/** BN254 scalar field order: every circuit signal must stay below it. */
+export const SNARK_SCALAR_FIELD =
+  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+
 /** Decimal-string field elements, ready for JSON download and circuit input. */
 export interface OwnershipCredentialData {
   owner: `0x${string}`;

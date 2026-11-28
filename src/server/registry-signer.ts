@@ -1,12 +1,10 @@
 import { createHmac } from "node:crypto";
 import { buildEddsa } from "circomlibjs";
 import {
+  SNARK_SCALAR_FIELD,
   ownershipCredentialMessage,
   type OwnershipCredentialData,
 } from "@/lib/ownership-credential";
-
-/** BN254 scalar field order: every circuit signal must stay below it. */
-const SNARK_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 
 type Eddsa = Awaited<ReturnType<typeof buildEddsa>>;
 let eddsaPromise: Promise<Eddsa> | null = null;
@@ -33,7 +31,7 @@ export async function getRegistryPublicKey(privateKeyHex?: string): Promise<{ ax
  */
 function deriveSalt(key: Buffer, vinHash: string): string {
   const digest = createHmac("sha256", key).update(`veles-registry-salt:${vinHash}`).digest("hex");
-  return (BigInt(`0x${digest}`) % SNARK_FIELD).toString();
+  return (BigInt(`0x${digest}`) % SNARK_SCALAR_FIELD).toString();
 }
 
 /** Signs a Registry ownership Credential with EdDSA-Poseidon (BabyJubJub). */

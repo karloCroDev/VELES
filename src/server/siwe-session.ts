@@ -337,3 +337,31 @@ export async function syncSessionWithWalletAddress(params: {
   };
 }
 
+/** Reads one cookie from a raw `Cookie` header (Route Handlers receive the plain Request). */
+export function parseCookieHeader(
+  cookieHeader: string | null | undefined,
+  cookieName: string
+): string | null {
+  if (!cookieHeader) {
+    return null;
+  }
+
+  for (const part of cookieHeader.split(";")) {
+    const trimmed = part.trim();
+    const eqIndex = trimmed.indexOf("=");
+    if (eqIndex === -1) {
+      continue;
+    }
+    const name = trimmed.slice(0, eqIndex).trim();
+    const value = trimmed.slice(eqIndex + 1).trim();
+    if (name === cookieName) {
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return null;
+      }
+    }
+  }
+
+  return null;
+}
