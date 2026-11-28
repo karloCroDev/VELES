@@ -22,6 +22,14 @@ export function getJobMarketAddress(): `0x${string}` {
   return getAddress(value);
 }
 
+export function getAssessorRegistryAddress(): `0x${string}` {
+  const value = process.env.ASSESSOR_REGISTRY_ADDRESS?.trim() ?? "";
+  if (!isAddress(value)) {
+    throw new Error("ASSESSOR_REGISTRY_ADDRESS is not configured");
+  }
+  return getAddress(value);
+}
+
 /** Checks `JobMarket.hasRole(SUPER_ADMIN, address)` on chain. */
 export async function hasSuperAdminRole(address: `0x${string}`): Promise<boolean> {
   const client = getPublicClient();
