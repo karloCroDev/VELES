@@ -23,3 +23,14 @@ describe("app shell navigation", () => {
     expect(THEME_INIT_SCRIPT).toContain(THEME_STORAGE_KEY);
   });
 });
+
+describe("asset category bit order", () => {
+  it("matches the Figma Category Tile order (bit 0 = osobni automobil … bit 13 = plovilo u gradnji)", async () => {
+    const { ASSET_CATEGORIES } = await import("@/components/domain");
+    expect(ASSET_CATEGORIES.map((c) => c.bit)).toEqual([...Array(14).keys()]);
+    expect(ASSET_CATEGORIES.filter((c) => c.group === "Vozila")).toHaveLength(7);
+    const mask3 = ASSET_CATEGORIES.filter((c) => (3 & (1 << c.bit)) !== 0).map((c) => c.pluralLabel);
+    expect(mask3).toEqual(["Osobni automobili", "Teretna vozila"]);
+    expect(ASSET_CATEGORIES[12].pluralLabel).toBe("Ribarski i radni brodovi");
+  });
+});

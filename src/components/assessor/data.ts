@@ -3,7 +3,7 @@
  * (Ponuđeni poslovi 36:1018, Registracija 37:1239, Prijava 55:2263, Predaja izvještaja 38:1405,
  * Zarada 56:2548). No backend exists yet — pages read these typed fixtures directly.
  */
-import type { StatusTone } from "@/components/domain";
+import { ASSET_CATEGORIES, type StatusTone } from "@/components/domain";
 
 /* ------------------------------------------------------------------ Credential categories */
 
@@ -19,27 +19,14 @@ export interface AssessorCategory {
   icon: string;
 }
 
-/**
- * Credential category bit order exactly as listed in Figma "Category Tile" (28:285) and the
- * Prijava form: row 1 vozila (M1, N1–N3, L, M2/M3, O, traktori, G), row 2 plovila.
- * "Osobni automobili, teretna vozila" = bits 0 + 1 = bitmaska 3 (Registracija frame).
- */
-export const ASSESSOR_CATEGORIES: readonly AssessorCategory[] = [
-  { bit: 0, group: "Vozila", label: "Osobni automobili", description: "M1 · snaga motora (kW)", icon: "directions_car" },
-  { bit: 1, group: "Vozila", label: "Teretna vozila", description: "N1–N3 · nosivost (t)", icon: "local_shipping" },
-  { bit: 2, group: "Vozila", label: "Motocikli, mopedi i četverocikli", description: "L · obujam (cm³), električni u kW", icon: "two_wheeler" },
-  { bit: 3, group: "Vozila", label: "Autobusi", description: "M2, M3 · broj sjedala i namjena", icon: "directions_bus" },
-  { bit: 4, group: "Vozila", label: "Priključna vozila", description: "O · nosivost (t)", icon: "rv_hookup" },
-  { bit: 5, group: "Vozila", label: "Traktori i radni strojevi", description: "Snaga (kW) ili vrsta stroja", icon: "agriculture" },
-  { bit: 6, group: "Vozila", label: "Specijalna vozila", description: "G · namjena uz nosivost ili snagu", icon: "fire_truck" },
-  { bit: 7, group: "Plovila", label: "Brodice", description: "Do 15 m · motor iznad 15 kW", icon: "directions_boat" },
-  { bit: 8, group: "Plovila", label: "Jahte", description: "Iznad 15 m · obvezno i kasko", icon: "sailing" },
-  { bit: 9, group: "Plovila", label: "Jedrilice", description: "Jarbol, jedra, pomoćni motor", icon: "sailing" },
-  { bit: 10, group: "Plovila", label: "Brza plovila", description: "Gliseri i jet-ski", icon: "speed" },
-  { bit: 11, group: "Plovila", label: "Gospodarska plovila", description: "Charter i prijevoz putnika", icon: "directions_boat_filled" },
-  { bit: 12, group: "Plovila", label: "Ribarski i radni brodovi", description: "Iznad 15 m ili 15 GT", icon: "anchor" },
-  { bit: 13, group: "Plovila", label: "Plovila u gradnji ili na suhom vezu", description: "Požar, krađa, nepogode", icon: "construction" },
-] as const;
+/** Credential categories with the plural labels used on the Prijava / Registracija forms. */
+export const ASSESSOR_CATEGORIES: readonly AssessorCategory[] = ASSET_CATEGORIES.map((c) => ({
+  bit: c.bit,
+  group: c.group,
+  label: c.pluralLabel,
+  description: c.description,
+  icon: c.icon,
+}));
 
 /* ------------------------------------------------------------------ Assessor profile & Credential */
 
