@@ -1,7 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  transpilePackages: ["@veles/shared"],
+  serverExternalPackages: [
+    "@prisma/client",
+    "prisma",
+    "circomlibjs",
+    "ffjavascript",
+    "snarkjs",
+  ],
   webpack: (config, { isServer }) => {
     config.externals.push("pino-pretty", "lokijs", "encoding");
     if (!isServer) {

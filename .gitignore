@@ -20,18 +20,13 @@ contracts/broadcast/
 
 # Circom / snarkjs generated artifacts
 circuits/build/
+public/circuits/*.wasm
+public/circuits/*.zkey
 *.r1cs
 *.sym
 *.zkey
 *.ptau
 *_js/
-
-# SQLite databases
-*.sqlite
-*.sqlite-journal
-*.sqlite-wal
-*.sqlite-shm
-*.db
 
 # Logs & OS
 *.log

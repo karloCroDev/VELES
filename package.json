@@ -2,20 +2,61 @@
   "name": "veles",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@12.11.2",
   "scripts": {
-    "dev": "pnpm --parallel --filter @veles/backend --filter @veles/frontend dev",
-    "dev:backend": "pnpm --filter @veles/backend dev",
-    "dev:frontend": "pnpm --filter @veles/frontend dev",
-    "build": "pnpm --filter @veles/shared build && pnpm --filter @veles/backend build && pnpm --filter @veles/frontend build && pnpm build:contracts",
+    "dev": "next dev",
+    "build": "prisma generate && next build && pnpm build:contracts",
     "build:contracts": "PATH=\"$HOME/.foundry/bin:$PATH\" forge build --root contracts",
-    "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm test:circuits && pnpm test:contracts && pnpm test:backend",
-    "test:circuits": "pnpm --filter @veles/circuits test",
+    "start": "next start",
+    "typecheck": "prisma generate && tsc --noEmit",
+    "test": "pnpm test:app && pnpm test:contracts",
+    "test:app": "vitest run",
     "test:contracts": "PATH=\"$HOME/.foundry/bin:$PATH\" forge test --root contracts",
-    "test:backend": "pnpm --filter @veles/backend test"
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate dev"
+  },
+  "dependencies": {
+    "@openzeppelin/merkle-tree": "^1.0.8",
+    "@prisma/client": "^6.8.2",
+    "@rainbow-me/rainbowkit": "^2.2.11",
+    "@tanstack/react-query": "^5.70.0",
+    "circomlib": "^2.0.5",
+    "circomlibjs": "^0.1.7",
+    "ethers": "^6.13.5",
+    "ffjavascript": "^0.3.0",
+    "next": "^15.5.29",
+    "react": "^19.1.10",
+    "react-dom": "^19.1.10",
+    "resend": "^6.41.0",
+    "siwe": "^3.0.0",
+    "snarkjs": "^0.7.6",
+    "viem": "^2.58.8",
+    "wagmi": "^2.19.5",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
-    "typescript": "^5.9.3"
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.10",
+    "postcss": "^8.5.0",
+    "prisma": "^6.8.2",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "blake-hash",
+      "bufferutil",
+      "esbuild",
+      "keccak",
+      "prisma",
+      "utf-8-validate"
+    ]
   }
 }

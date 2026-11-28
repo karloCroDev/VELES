@@ -1,11 +1,9 @@
-packages:
-  - "packages/*"
-  - "circuits"
-  - "backend"
-  - "frontend"
 allowBuilds:
-  blake-hash: true
-  bufferutil: true
-  esbuild: true
-  keccak: true
-  utf-8-validate: true
+  '@prisma/client': set this to true or false
+  '@prisma/engines': set this to true or false
+  blake-hash: set this to true or false
+  bufferutil: set this to true or false
+  esbuild: set this to true or false
+  keccak: set this to true or false
+  prisma: set this to true or false
+  utf-8-validate: set this to true or false
