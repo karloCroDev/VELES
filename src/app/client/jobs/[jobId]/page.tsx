@@ -1,0 +1,169 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { MaterialIcon } from "@/components/ui";
+import { SectionCard, StatusBadge } from "@/components/domain";
+import { PageContent, TopBar } from "@/components/shell";
+import { CopyJobLinkButton, ReportDecision } from "@/components/client/job-detail-actions";
+import { CLIENT_JOBS, formatMeurc, getClientJob, splitEscrow, type ClientJob } from "@/components/client/data";
+import { DetailRow, Divider, PhotoThumb, Stepper, TxLink } from "@/components/client/parts";
+
+type Params = Promise<{ jobId: string }>;
+
+export function generateStaticParams() {
+  return CLIENT_JOBS.map((job) => ({ jobId: job.id }));
+}
+
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const { jobId } = await params;
+  return { title: getClientJob(jobId) ? `Posao #${jobId} · Veles` : "Posao nije pronađen · Veles" };
+}
+
+function TimelineCard({ job }: { job: ClientJob }) {
+  return (
+    <SectionCard title="Tijek posla">
+      <Stepper steps={job.timeline} />
+    </SectionCard>
+  );
+}
+
+function TransactionsCard({ job }: { job: ClientJob }) {
+  return (
+    <SectionCard title="Transakcije">
+      <ul className="flex w-full flex-col gap-4">
+        {job.transactions.map((tx) => (
+          <li key={tx.method} className="flex w-full items-start gap-2">
+            <span className="min-w-0 flex-1 type-body-xs text-body">{tx.method}</span>
+            <TxLink hash={tx.txHash} />
+          </li>
+        ))}
+      </ul>
+    </SectionCard>
+  );
+}
+
+export default async function ClientJobDetailPage({ params }: { params: Params }) {
+  const { jobId } = await params;
+  const job = getClientJob(jobId);
+  if (!job) notFound();
+
+  const { assessor: assessorPayout } = splitEscrow(job.escrowMeurc);
+  const escrowNote =
+    job.status === "Završen"
+      ? `${formatMeurc(assessorPayout)} isplaćeno`
+      : job.status === "Istekao" || job.status === "Otkazan"
+        ? `${formatMeurc(job.escrowMeurc)} vraćeno`
+        : `${formatMeurc(job.escrowMeurc)} u escrowu`;
+
+  return (
+    <>
+      <TopBar
+        breadcrumb={[{ label: "Moji poslovi", href: "/client/jobs" }, { label: `Posao #${job.id}` }]}
+        actions={<CopyJobLinkButton />}
+      />
+      <PageContent className="gap-4 lg:gap-6">
+        <div className="flex w-full flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="type-heading-lg">
+              {job.categoryLabel} · posao #{job.id}
+            </h1>
+            <StatusBadge label={job.status} />
+          </div>
+          <p className="type-body-xs text-body">
+            Objavljeno {job.postedAt} · {job.location} · {escrowNote}
+          </p>
+        </div>
+
+        <div className="flex w-full flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
+            {job.report ? (
+              <SectionCard
+                title="Izvještaj procjenitelja"
+                description="Šifriran PDF na IPFS-u. Ključ za dešifriranje dobivate samo vi i super admin."
+              >
+                <div className="flex w-full flex-wrap items-center gap-3 rounded-md border border-hairline-soft bg-surface-doc px-4 py-3">
+                  <MaterialIcon name="description" size="sm" className="text-ink" />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <p className="truncate type-body-xs text-ink">{job.report.fileName}</p>
+                    <p className="type-caption-sm text-mute">{job.report.meta}</p>
+                  </div>
+                  <TxLink hash={job.report.txHash} />
+                </div>
+                {job.status === "Izvještaj predan" && job.report.hoursToDecide !== undefined ? (
+                  <ReportDecision
+                    jobId={job.id}
+                    hoursToDecide={job.report.hoursToDecide}
+                    payoutLabel={formatMeurc(assessorPayout)}
+                  />
+                ) : null}
+              </SectionCard>
+            ) : null}
+
+            {/* Figma Mobile 480 (61:2942) moves "Tijek posla" right after the report. */}
+            <div className="lg:hidden">
+              <TimelineCard job={job} />
+            </div>
+
+            {job.assessor ? (
+              <SectionCard title="Procjenitelj" description="Kontakt je vidljiv jer je posao dodijeljen.">
+                <div className="flex w-full items-center gap-3">
+                  <span
+                    aria-hidden
+                    className="flex size-10 shrink-0 items-center justify-center rounded-full border border-hairline-soft bg-surface-soft text-[14px] font-bold leading-[1.71] text-ink"
+                  >
+                    {job.assessor.initials}
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <p className="type-body-sm-strong text-ink">{job.assessor.name}</p>
+                    <p className="type-caption-sm text-mute">{job.assessor.qualification}</p>
+                  </div>
+                </div>
+                <Divider />
+                <dl className="flex w-full flex-col gap-4">
+                  <DetailRow
+                    label="E-mail"
+                    value={
+                      <a href={`mailto:${job.assessor.email}`} className="hover:underline">
+                        {job.assessor.email}
+                      </a>
+                    }
+                  />
+                  <DetailRow
+                    label="Telefon"
+                    value={
+                      <a href={`tel:${job.assessor.phone.replace(/\s/g, "")}`} className="hover:underline">
+                        {job.assessor.phone}
+                      </a>
+                    }
+                  />
+                  <DetailRow label="Reputacija na lancu" value={job.assessor.reputation} />
+                </dl>
+              </SectionCard>
+            ) : (
+              <SectionCard title="Procjenitelj" description="Kontakt postaje vidljiv kad procjenitelj prihvati posao.">
+                <p className="type-body-xs text-mute">Matcher još traži procjenitelja u blizini.</p>
+              </SectionCard>
+            )}
+
+            <SectionCard title="Opis štete" description={`Javni sažetak: ${job.publicSummary}`}>
+              <p className="type-body-sm text-body">{job.detailedDescription}</p>
+              <div className="flex w-full flex-wrap gap-2">
+                {Array.from({ length: job.photoCount }, (_, i) => (
+                  <PhotoThumb key={i} label={`Slika oštećenja ${i + 1} (šifrirana)`} />
+                ))}
+              </div>
+            </SectionCard>
+
+            <div className="lg:hidden">
+              <TransactionsCard job={job} />
+            </div>
+          </div>
+
+          <aside className="hidden w-[360px] shrink-0 flex-col gap-4 lg:flex">
+            <TimelineCard job={job} />
+            <TransactionsCard job={job} />
+          </aside>
+        </div>
+      </PageContent>
+    </>
+  );
+}
