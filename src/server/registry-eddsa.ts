@@ -34,6 +34,7 @@ export async function getRegistryPublicKey(privateKeyHex?: string): Promise<Regi
  * `vehicleCommitment` while the commitment cannot be brute-forced from a known VIN.
  */
 function deriveSalt(key: Buffer, vinHash: string): string {
+  // salt = HMAC(registryKey, vinHash): rotating the Registry key changes every `vehicleCommitment`.
   const digest = createHmac("sha256", key).update(`veles-registry-salt:${vinHash}`).digest("hex");
   return (BigInt(`0x${digest}`) % SNARK_SCALAR_FIELD).toString();
 }

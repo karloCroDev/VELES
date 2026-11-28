@@ -20,7 +20,7 @@
 - `src/server/` — Server-only modules: Prisma singleton (`db.ts`), Server Actions (`src/server/actions/*.ts`), SIWE session management, on-demand RPC receipt verification, `Matcher` execution, and EdDSA signing.
 - `src/lib/` — Shared domain types, contract ABIs, and cryptographic helpers exposed to both client and server (`@/lib`).
 - `src/types/` — Ambient TypeScript declarations (`zk.d.ts` for untyped ZK packages).
-- `prisma/` — Prisma schema (`schema.prisma`) defining `Session`, `Assessor`, and `Job`.
+- `prisma/` — Prisma schema (`schema.prisma`) defining `Session`, `Assessor`, `Job`, and `OwnershipCredential`.
 - `circuits/src/` — Circom circuit sources (`.circom`). Compile browser proving artifacts (`.wasm`, `.zkey`, verification keys) into `public/circuits/` and Solidity verifiers into `contracts/src/`.
 - `public/circuits/` — Static ZK proving artifacts served to the browser.
 - `contracts/` — Foundry project (`foundry.toml`, `src/`, `test/*.t.sol`, `script/`). Excluded from `tsconfig.json`.
