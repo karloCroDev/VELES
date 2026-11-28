@@ -1,0 +1,250 @@
+"use client";
+
+/**
+ * Local Assessor building blocks for Figma components that have no shared equivalent yet:
+ * Step (29:296), Tx Link (29:362), detail rows, file rows, PDF dropzone, Text Input with
+ * error state (8:33), Checkbox row (9:115) and the 36px Search Input (8:68).
+ */
+import * as React from "react";
+import { Checkbox, Field, fieldHelperId, Input, MaterialIcon, SearchInput } from "@/components/ui";
+import { cn } from "@/lib/utils";
+
+// Shared Figma components (see src/components/domain).
+export { DetailRow, FileRow, Step, Stepper, TxLink, type StepItem, type StepState } from "@/components/domain";
+
+/* ------------------------------------------------------------------ Step / Stepper */
+
+/* ------------------------------------------------------------------ Detail row */
+
+export function Divider() {
+  return <div aria-hidden className="h-px w-full bg-hairline-soft" />;
+}
+
+/* ------------------------------------------------------------------ Tx Link */
+
+/* ------------------------------------------------------------------ File row */
+
+/* ------------------------------------------------------------------ Dropzone */
+
+/**
+ * Figma "dropzone": dashed hairline box with upload icon, title and hint. Error variant uses a
+ * dashed accent-red border, the `error` icon and red guidance (Prijava greške 55:2609).
+ */
+export function Dropzone({
+  id,
+  title,
+  hint,
+  error,
+  errorTitle,
+  accept = "application/pdf,.pdf",
+  onFile,
+  disabled,
+}: {
+  id: string;
+  title: string;
+  hint: string;
+  error?: string | null;
+  errorTitle?: string;
+  accept?: string;
+  onFile: (file: File) => void;
+  disabled?: boolean;
+}) {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = React.useState(false);
+  const hintId = `${id}-hint`;
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!disabled) setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragging(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file && !disabled) onFile(file);
+      }}
+      className={cn(
+        "relative flex w-full flex-col items-center gap-1 rounded-md border border-dashed bg-surface-doc p-6 text-center",
+        error ? "border-accent-red" : "border-hairline",
+        dragging && "border-accent-blue bg-accent-blue-soft",
+        "focus-within:ring-2 focus-within:ring-[rgba(59,130,246,0.5)]"
+      )}
+    >
+      <MaterialIcon
+        name={error ? "error" : "upload"}
+        size="sm"
+        className={error ? "text-accent-red" : "text-ink"}
+      />
+      <label htmlFor={id} className="cursor-pointer type-body-xs text-ink">
+        {error && errorTitle ? errorTitle : title}
+        <input
+          ref={inputRef}
+          id={id}
+          type="file"
+          accept={accept}
+          disabled={disabled}
+          aria-describedby={hintId}
+          aria-invalid={Boolean(error) || undefined}
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onFile(file);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      <p id={hintId} className={cn("type-caption-sm", error ? "text-accent-red" : "text-mute")}>
+        {error ?? hint}
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Text field */
+
+/** Figma "Text Input" (8:33) with label + helper, built on the shared `Field` + `Input`. */
+export function TextField({
+  id,
+  label,
+  helper,
+  error,
+  trailingIcon,
+  className,
+  ...inputProps
+}: Omit<React.ComponentProps<"input">, "id"> & {
+  id: string;
+  label: string;
+  helper?: React.ReactNode;
+  error?: string;
+  trailingIcon?: string;
+}) {
+  return (
+    <Field id={id} label={label} helper={helper} error={error} className={cn("flex-1", className)}>
+      <Input
+        id={id}
+        invalid={Boolean(error)}
+        trailingIcon={trailingIcon}
+        aria-describedby={helper || error ? fieldHelperId(id) : undefined}
+        className={cn(inputProps.readOnly && "focus-visible:border focus-visible:border-hairline")}
+        {...inputProps}
+      />
+    </Field>
+  );
+}
+
+/* ------------------------------------------------------------------ Checkbox row */
+
+/**
+ * Figma "Checkbox" (9:115) with label + description: 20px box, 1.5px mute border, ink fill when
+ * checked. Error: 2px accent-red border and red description prefixed with the `error` icon.
+ */
+export function CheckboxRow({
+  id,
+  label,
+  description,
+  checked,
+  onCheckedChange,
+  error,
+  readOnly,
+  className,
+}: {
+  id: string;
+  label: string;
+  description?: string;
+  checked: boolean;
+  onCheckedChange?: (checked: boolean) => void;
+  error?: boolean;
+  readOnly?: boolean;
+  className?: string;
+}) {
+  const descId = `${id}-desc`;
+  return (
+    <div className={cn("flex items-start gap-2 rounded-md px-3 py-2", className)}>
+      <span className="flex h-6 w-5 shrink-0 items-center justify-center">
+        <Checkbox
+          id={id}
+          checked={checked}
+          onCheckedChange={readOnly ? undefined : (v) => onCheckedChange?.(v === true)}
+          aria-readonly={readOnly || undefined}
+          invalid={Boolean(error)}
+          aria-describedby={description ? descId : undefined}
+          className={cn(readOnly && "cursor-default")}
+        />
+      </span>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <label htmlFor={id} className={cn("type-body-md text-ink", !readOnly && "cursor-pointer")}>
+          {label}
+        </label>
+        {description ? (
+          <p
+            id={descId}
+            className={cn(
+              "flex items-center gap-1 type-body-xs",
+              error && !checked ? "text-accent-red" : "text-mute"
+            )}
+          >
+            {error && !checked ? <MaterialIcon name="error" size="sm" /> : null}
+            {description}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Search input */
+
+/** Figma "Search Input" (8:68): 36px, leading `search` symbol in mute, optional clear. */
+export function SearchField({
+  value,
+  onChange,
+  placeholder,
+  label,
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  label: string;
+  className?: string;
+}) {
+  return (
+    <SearchInput
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onClear={() => onChange("")}
+      placeholder={placeholder}
+      wrapperClassName={cn("lg:w-[280px]", className)}
+    />
+  );
+}
+
+/* ------------------------------------------------------------------ Secret box */
+
+/** Figma "secret": soft mono row with lock icon (Tajna procjenitelja card). */
+export function SecretBox({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex w-full items-center gap-2 rounded-sm bg-surface-soft px-3 py-2">
+      <p className="min-w-0 flex-1 truncate type-code-xs text-ink">{children}</p>
+      <MaterialIcon name="lock" size="sm" className="text-ink" />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Download helper */
+
+export function downloadTextFile(fileName: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

@@ -9,6 +9,7 @@ export * from "./code-block";
 export * from "./dialog";
 export * from "./dropdown-menu";
 export * from "./form";
+export * from "./field";
 export * from "./input";
 export * from "./label";
 export * from "./mascot";

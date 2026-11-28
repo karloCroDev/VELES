@@ -37,6 +37,13 @@ export interface MaterialIconProps
   weight?: 100 | 200 | 300 | 400 | 500 | 600 | 700;
 }
 
+/**
+ * Glyph size in px per `size` variant. Applied inline because the `material-symbols` package
+ * stylesheet sets an unlayered `font-size: 24px` that outranks Tailwind's layered `text-[…]`
+ * utilities, which would otherwise overflow the 14/16px icon box.
+ */
+const ICON_FONT_PX = { xs: 14, sm: 16, md: 20, lg: 24, xl: 32 } as const;
+
 const MaterialIcon = React.forwardRef<HTMLSpanElement, MaterialIconProps>(
   (
     {
@@ -51,13 +58,15 @@ const MaterialIcon = React.forwardRef<HTMLSpanElement, MaterialIconProps>(
     },
     ref
   ) => {
+    const fontSize = ICON_FONT_PX[size ?? "md"];
     const variationStyle: React.CSSProperties =
       family === "symbols"
         ? {
+            fontSize,
             fontVariationSettings: `'FILL' ${filled ? 1 : 0}, 'wght' ${weight}, 'GRAD' 0, 'opsz' 24`,
             ...style,
           }
-        : { ...style };
+        : { fontSize, ...style };
 
     return (
       <span

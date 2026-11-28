@@ -31,3 +31,4 @@ public/circuits/*.zkey
 # Logs & OS
 *.log
 .DS_Store
+.claude/worktrees/

@@ -77,6 +77,54 @@
   --font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+/* Figma "Colors/Dark mode" — toggled via <html data-theme="dark"> (Theme Switch in Sidebar) */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-primary: #f7a501;
+  --color-primary-pressed: #ffb52e;
+  --color-primary-active: #ffc65c;
+  --color-on-primary: #23251d;
+  --color-ink: #f3f3ee;
+  --color-body: #d4d5cb;
+  --color-charcoal: #e4e5dc;
+  --color-mute: #a9ab9e;
+  --color-ash: #7d7f73;
+  --color-stone: #5d5f54;
+  --color-hairline: #45473d;
+  --color-hairline-soft: #33352c;
+  --color-canvas: #1a1b16;
+  --color-surface-soft: #2a2c24;
+  --color-surface-card: #23251d;
+  --color-surface-doc: #1f211a;
+  --color-surface-dark: #0f100c;
+  --color-link-blue: #6aaaf0;
+  --color-link-teal: #5cb8de;
+  --color-accent-blue: #6aaaf0;
+  --color-accent-blue-soft: #1e2f42;
+  --color-accent-red: #f08a80;
+  --color-accent-red-soft: #3f2321;
+  --color-accent-green: #5cc398;
+  --color-accent-green-soft: #1d3529;
+  --color-accent-purple: #bb8fdd;
+  --color-accent-purple-soft: #32253d;
+
+  --background: #1a1b16;
+  --foreground: #f3f3ee;
+  --card: #23251d;
+  --card-foreground: #f3f3ee;
+  --popover: #23251d;
+  --popover-foreground: #f3f3ee;
+  --secondary: #2a2c24;
+  --secondary-foreground: #f3f3ee;
+  --muted: #2a2c24;
+  --muted-foreground: #a9ab9e;
+  --accent: #2a2c24;
+  --accent-foreground: #f3f3ee;
+  --destructive: #f08a80;
+  --border: #45473d;
+  --input: #45473d;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
