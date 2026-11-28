@@ -4,7 +4,7 @@ import { jobMarketAbi } from "@/lib/job-market";
 import { SNARK_SCALAR_FIELD, type OwnershipCredentialData } from "@/lib/ownership-credential";
 import { getJobMarketAddress, getPublicClient, hasSuperAdminRole } from "@/server/chain";
 import { prisma } from "@/server/db";
-import { signOwnershipCredential } from "@/server/registry-signer";
+import { signOwnershipCredential } from "@/server/registry-eddsa";
 import { requireAuthSession, type AuthenticatedSession } from "@/server/siwe-session";
 
 export class SuperAdminRequiredError extends Error {
@@ -28,9 +28,9 @@ export interface IssuedOwnershipCredential {
 const MAX_CATEGORY = 13;
 
 const issueSchema = z.object({
-  owner: z
+  clientAddress: z
     .string()
-    .refine((v) => isAddress(v), "Invalid owner address")
+    .refine((v) => isAddress(v), "Invalid Client address")
     .transform((v) => getAddress(v)),
   category: z.number().int().min(0).max(MAX_CATEGORY),
   vinHash: z
@@ -69,7 +69,7 @@ function toIssued(row: {
   };
 }
 
-/** Super Admin operating the simulated Registry signs an ownership Credential for `owner`. */
+/** Super Admin operating the simulated Registry signs an ownership Credential for `clientAddress`. */
 export async function issueOwnershipCredential(
   token: string | null | undefined,
   input: z.input<typeof issueSchema>
@@ -79,7 +79,7 @@ export async function issueOwnershipCredential(
   const credential = await signOwnershipCredential(fields);
   const row = await prisma.ownershipCredential.create({
     data: {
-      ownerAddress: credential.owner,
+      clientAddress: credential.clientAddress,
       category: credential.category,
       expiresAt: new Date(credential.expiry * 1000),
       criteria,
@@ -98,7 +98,7 @@ export async function listIssuedOwnershipCredentials(
 }
 
 function clientCredentialsWhere(address: `0x${string}`) {
-  return { ownerAddress: address, expiresAt: { gt: new Date() } };
+  return { clientAddress: address, expiresAt: { gt: new Date() } };
 }
 
 /** The session Client's unexpired Credentials. Read-only, so safe during render. */

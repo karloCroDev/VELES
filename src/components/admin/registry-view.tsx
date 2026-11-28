@@ -49,7 +49,7 @@ const INITIAL_FORM: FormState = {
 function toRow({ id, criteria, credential, claimedAt }: IssuedOwnershipCredential): OwnershipCredential {
   return {
     id,
-    owner: credential.owner,
+    clientAddress: credential.clientAddress,
     categoryBit: credential.category,
     criteria,
     validUntil: formatHrDate(new Date(credential.expiry * 1000)),
@@ -113,7 +113,7 @@ export function RegistryView() {
     // The identifier is hashed with Poseidon in the browser; only the hash reaches the server.
     const { hashAssetIdentifier } = await import("@/lib/ownership-credential");
     const result = await issueOwnershipCredentialAction({
-      owner: owner.value,
+      clientAddress: owner.value,
       category: category.bit,
       vinHash: await hashAssetIdentifier(assetId.ok ? assetId.value : ""),
       criteria: describeCriteria(category, values),
@@ -285,8 +285,8 @@ export function RegistryView() {
                 const cat = REGISTRY_CATEGORIES.find((x) => x.bit === c.categoryBit);
                 return (
                   <AdminRow key={c.id}>
-                    <AdminCell className="type-code-xs" title={c.owner}>
-                      {shortAddress(c.owner)}
+                    <AdminCell className="type-code-xs" title={c.clientAddress}>
+                      {shortAddress(c.clientAddress)}
                     </AdminCell>
                     <AdminCell>
                       <div className="flex items-center gap-2">

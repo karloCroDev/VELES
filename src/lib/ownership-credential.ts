@@ -18,7 +18,8 @@ export const SNARK_SCALAR_FIELD =
 
 /** Decimal-string field elements, ready for JSON download and circuit input. */
 export interface OwnershipCredentialData {
-  owner: `0x${string}`;
+  /** The Client's wallet; the proof only verifies for this `msg.sender`. */
+  clientAddress: `0x${string}`;
   /** Asset category bit index (see `ASSET_CATEGORIES`). */
   category: number;
   vinHash: string;
@@ -66,15 +67,15 @@ export async function hashAssetIdentifier(identifier: string): Promise<string> {
   return (await poseidonHash(chunks)).toString();
 }
 
-/** Message the Registry signs: Poseidon(vinHash, category, salt, Poseidon(owner), expiry). */
+/** Message the Registry signs: Poseidon(vinHash, category, salt, Poseidon(clientAddress), expiry). */
 export async function ownershipCredentialMessage(fields: {
-  owner: `0x${string}`;
+  clientAddress: `0x${string}`;
   category: number;
   vinHash: string;
   salt: string;
   expiry: number;
 }): Promise<bigint> {
-  const ownerCommitment = await poseidonHash([BigInt(fields.owner)]);
+  const ownerCommitment = await poseidonHash([BigInt(fields.clientAddress)]);
   return poseidonHash([
     BigInt(fields.vinHash),
     BigInt(fields.category),

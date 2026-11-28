@@ -18,7 +18,7 @@ import {
 } from "@/server/registry";
 import { findClientJob, listClientJobs, recordPostedJob, syncJobStatus } from "@/server/jobs";
 import { POST as uploadToIpfs } from "@/app/api/ipfs/route";
-import { getRegistryPublicKey } from "@/server/registry-signer";
+import { getRegistryPublicKey } from "@/server/registry-eddsa";
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
 import { decryptJobPayload, encryptJobPayload } from "@/lib/job-encryption";
 import { jobMarketAbi } from "@/lib/job-market";
@@ -92,7 +92,7 @@ beforeAll(async () => {
   vi.stubEnv("REGISTRY_EDDSA_PRIVATE_KEY", REGISTRY_KEY);
 
   await prisma.job.deleteMany({ where: { clientAddress: CLIENT.address } });
-  await prisma.ownershipCredential.deleteMany({ where: { ownerAddress: { in: [CLIENT.address, STRANGER.address] } } });
+  await prisma.ownershipCredential.deleteMany({ where: { clientAddress: { in: [CLIENT.address, STRANGER.address] } } });
   tokens.admin = await sessionToken(SUPER_ADMIN);
   tokens.client = await sessionToken(CLIENT);
   tokens.stranger = await sessionToken(STRANGER);
@@ -101,13 +101,13 @@ beforeAll(async () => {
 afterAll(async () => {
   anvil?.stop();
   await prisma.job.deleteMany({ where: { clientAddress: CLIENT.address } });
-  await prisma.ownershipCredential.deleteMany({ where: { ownerAddress: { in: [CLIENT.address, STRANGER.address] } } });
+  await prisma.ownershipCredential.deleteMany({ where: { clientAddress: { in: [CLIENT.address, STRANGER.address] } } });
   vi.unstubAllEnvs();
 });
 
 async function issueCarCredential() {
   return issueOwnershipCredential(tokens.admin, {
-    owner: CLIENT.address,
+    clientAddress: CLIENT.address,
     category: 0,
     vinHash: await hashAssetIdentifier("WVWZZZ1JZXW000001"),
     expiry: Math.floor(Date.now() / 1000) + 365 * 24 * 3600,
@@ -119,7 +119,7 @@ describe("Simulated Registry issues ownership Credentials", () => {
     const issued = await issueCarCredential();
     const registry = await getRegistryPublicKey(REGISTRY_KEY);
 
-    expect(issued.credential.owner).toBe(CLIENT.address);
+    expect(issued.credential.clientAddress).toBe(CLIENT.address);
     expect(issued.credential.registryKey).toEqual(registry);
     expect(issued.credential.salt).toMatch(/^\d+$/);
     const listed = await listIssuedOwnershipCredentials(tokens.admin);
@@ -127,7 +127,7 @@ describe("Simulated Registry issues ownership Credentials", () => {
   });
 
   it("rejects issuance without a session or without the SUPER_ADMIN role", async () => {
-    const input = { owner: CLIENT.address, category: 0, vinHash: "1", expiry: Math.floor(Date.now() / 1000) + 60 };
+    const input = { clientAddress: CLIENT.address, category: 0, vinHash: "1", expiry: Math.floor(Date.now() / 1000) + 60 };
     await expect(issueOwnershipCredential(null, input)).rejects.toBeInstanceOf(AuthUnauthorizedError);
     await expect(issueOwnershipCredential(tokens.stranger, input)).rejects.toBeInstanceOf(SuperAdminRequiredError);
     await expect(listIssuedOwnershipCredentials(tokens.client)).rejects.toBeInstanceOf(SuperAdminRequiredError);
@@ -135,7 +135,7 @@ describe("Simulated Registry issues ownership Credentials", () => {
 
   it("rejects an already expired Credential", async () => {
     await expect(
-      issueOwnershipCredential(tokens.admin, { owner: CLIENT.address, category: 0, vinHash: "1", expiry: 1 })
+      issueOwnershipCredential(tokens.admin, { clientAddress: CLIENT.address, category: 0, vinHash: "1", expiry: 1 })
     ).rejects.toThrow();
   });
 

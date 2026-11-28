@@ -189,7 +189,7 @@ describe("fixtures", () => {
     const addresses = [
       ...ASSESSOR_APPLICATIONS.map((a) => a.walletAddress),
       ...CERTIFIED_ASSESSORS.map((a) => a.walletAddress),
-      ...OWNERSHIP_CREDENTIALS.map((c) => c.owner),
+      ...OWNERSHIP_CREDENTIALS.map((c) => c.clientAddress),
       SAVED_PLATFORM_SETTINGS.treasury,
     ];
     for (const address of addresses) expect(isAddress(address, { strict: false }), address).toBe(true);

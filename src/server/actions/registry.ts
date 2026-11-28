@@ -16,7 +16,7 @@ async function sessionToken() {
 }
 
 export async function issueOwnershipCredentialAction(input: {
-  owner: string;
+  clientAddress: string;
   category: number;
   vinHash: string;
   criteria: string;

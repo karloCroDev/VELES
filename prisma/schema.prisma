@@ -51,16 +51,16 @@ model Job {
 
 /// Registry-signed ownership Credential. Holds only the Poseidon vinHash, never the VIN itself.
 model OwnershipCredential {
-  id           String    @id @default(cuid())
-  ownerAddress String
-  category     Int
-  expiresAt    DateTime
+  id            String    @id @default(cuid())
+  clientAddress String
+  category      Int
+  expiresAt     DateTime
   /// Display-only Registry record (e.g. "M1 · 85 kW"); not part of the signed message.
-  criteria     String    @default("")
+  criteria      String    @default("")
   /// Signed `OwnershipCredentialData` JSON (see src/lib/ownership-credential.ts).
-  data         Json
-  claimedAt    DateTime?
-  createdAt    DateTime  @default(now())
+  data          Json
+  claimedAt     DateTime?
+  createdAt     DateTime  @default(now())
 
-  @@index([ownerAddress])
+  @@index([clientAddress])
 }

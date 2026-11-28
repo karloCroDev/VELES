@@ -7,7 +7,7 @@ import {
   hashAssetIdentifier,
   proveOwnership,
 } from "@/lib/ownership-credential";
-import { getRegistryPublicKey, signOwnershipCredential } from "@/server/registry-signer";
+import { getRegistryPublicKey, signOwnershipCredential } from "@/server/registry-eddsa";
 
 const REGISTRY_KEY = "0x" + "11".repeat(32);
 const OTHER_KEY = "0x" + "22".repeat(32);
@@ -24,10 +24,10 @@ const vkey = JSON.parse(
   readFileSync(path.resolve("public", OWNERSHIP_ARTIFACT_PATHS.vkey.slice(1)), "utf8")
 );
 
-async function issue(overrides: Partial<{ owner: `0x${string}`; category: number; expiry: number; vin: string; key: string }> = {}) {
+async function issue(overrides: Partial<{ clientAddress: `0x${string}`; category: number; expiry: number; vin: string; key: string }> = {}) {
   return signOwnershipCredential(
     {
-      owner: overrides.owner ?? OWNER,
+      clientAddress: overrides.clientAddress ?? OWNER,
       category: overrides.category ?? 0,
       vinHash: await hashAssetIdentifier(overrides.vin ?? "WVWZZZ1JZXW000001"),
       expiry: overrides.expiry ?? NOW + ONE_YEAR,
@@ -57,7 +57,7 @@ describe("ownershipCredential circuit (Groth16)", () => {
   it("produces a stable vehicleCommitment per vehicle across re-issued Credentials", async () => {
     const first = await proveOwnership(await issue(), OWNER, NOW, artifacts);
     const reissued = await proveOwnership(
-      await issue({ owner: STRANGER, expiry: NOW + 2 * ONE_YEAR }),
+      await issue({ clientAddress: STRANGER, expiry: NOW + 2 * ONE_YEAR }),
       STRANGER,
       NOW,
       artifacts

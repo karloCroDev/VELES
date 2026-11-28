@@ -397,7 +397,7 @@ export type OwnershipCredentialStatus = "claimed" | "awaiting";
 
 export interface OwnershipCredential {
   id: string;
-  owner: `0x${string}`;
+  clientAddress: `0x${string}`;
   categoryBit: number;
   criteria: string;
   validUntil: string;
@@ -407,7 +407,7 @@ export interface OwnershipCredential {
 export const OWNERSHIP_CREDENTIALS: OwnershipCredential[] = [
   {
     id: "oc-1",
-    owner: "0x3f2a91c0b5e7d9f1a3c5e7b9d1f3a5c7e9d79a2c",
+    clientAddress: "0x3f2a91c0b5e7d9f1a3c5e7b9d1f3a5c7e9d79a2c",
     categoryBit: 0,
     criteria: "M1 · 85 kW",
     validUntil: "31. 12. 2026.",
@@ -415,7 +415,7 @@ export const OWNERSHIP_CREDENTIALS: OwnershipCredential[] = [
   },
   {
     id: "oc-2",
-    owner: "0x3f2a91c0b5e7d9f1a3c5e7b9d1f3a5c7e9d79a2c",
+    clientAddress: "0x3f2a91c0b5e7d9f1a3c5e7b9d1f3a5c7e9d79a2c",
     categoryBit: 7,
     criteria: "7,5 m · 40 kW",
     validUntil: "31. 12. 2026.",
@@ -423,7 +423,7 @@ export const OWNERSHIP_CREDENTIALS: OwnershipCredential[] = [
   },
   {
     id: "oc-3",
-    owner: "0x9c11e3a5c7b9d1f3e5a7c9b1d3f5e7a9c1b37b20",
+    clientAddress: "0x9c11e3a5c7b9d1f3e5a7c9b1d3f5e7a9c1b37b20",
     categoryBit: 1,
     criteria: "N2 · nosivost 8 t",
     validUntil: "30. 6. 2027.",
@@ -431,7 +431,7 @@ export const OWNERSHIP_CREDENTIALS: OwnershipCredential[] = [
   },
   {
     id: "oc-4",
-    owner: "0x52e8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b00c19",
+    clientAddress: "0x52e8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b00c19",
     categoryBit: 2,
     criteria: "L · 650 cm³",
     validUntil: "15. 3. 2027.",

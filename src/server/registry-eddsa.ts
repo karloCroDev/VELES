@@ -36,7 +36,7 @@ function deriveSalt(key: Buffer, vinHash: string): string {
 
 /** Signs a Registry ownership Credential with EdDSA-Poseidon (BabyJubJub). */
 export async function signOwnershipCredential(
-  fields: { owner: `0x${string}`; category: number; vinHash: string; expiry: number },
+  fields: { clientAddress: `0x${string}`; category: number; vinHash: string; expiry: number },
   privateKeyHex?: string
 ): Promise<OwnershipCredentialData> {
   eddsaPromise ??= buildEddsa();
@@ -47,7 +47,7 @@ export async function signOwnershipCredential(
   const signature = eddsa.signPoseidon(key, eddsa.F.e(message));
 
   return {
-    owner: fields.owner,
+    clientAddress: fields.clientAddress,
     category: fields.category,
     vinHash: fields.vinHash,
     salt,

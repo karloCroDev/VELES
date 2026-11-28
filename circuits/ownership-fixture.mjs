@@ -19,12 +19,12 @@ const SALT = "12345";
 const eddsa = await buildEddsa();
 const [ax, ay] = eddsa.prv2pub(REGISTRY_KEY).map((v) => eddsa.F.toObject(v).toString());
 const vinHash = await hashAssetIdentifier("WVWZZZ1JZXW000001");
-const message = await ownershipCredentialMessage({ owner: WALLET, category: CATEGORY, vinHash, salt: SALT, expiry: EXPIRY });
+const message = await ownershipCredentialMessage({ clientAddress: WALLET, category: CATEGORY, vinHash, salt: SALT, expiry: EXPIRY });
 const sig = eddsa.signPoseidon(REGISTRY_KEY, eddsa.F.e(message));
 
 const { vehicleCommitment, calldata } = await proveOwnership(
   {
-    owner: WALLET,
+    clientAddress: WALLET,
     category: CATEGORY,
     vinHash,
     salt: SALT,
