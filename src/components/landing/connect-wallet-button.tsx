@@ -2,8 +2,7 @@
 
 import { useAccountModal, useConnectModal } from "@rainbow-me/rainbowkit";
 import { useAccount } from "wagmi";
-import { Button } from "@/components/ui";
-import { LandingIcon } from "./landing-icon";
+import { Button, MaterialIcon } from "@/components/ui";
 import { formatWalletAddress } from "@/lib/web3-config";
 
 /**
@@ -22,7 +21,7 @@ export function ConnectWalletButton({ className }: { className?: string }) {
       className={className}
       onClick={() => (connected ? openAccountModal?.() : openConnectModal?.())}
     >
-      <LandingIcon name="account_balance_wallet" size="sm" />
+      <MaterialIcon name="account_balance_wallet" size="sm" />
       {connected && address ? formatWalletAddress(address) : "Poveži MetaMask"}
     </Button>
   );

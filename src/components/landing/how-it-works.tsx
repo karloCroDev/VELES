@@ -1,4 +1,4 @@
-import { LandingIcon } from "./landing-icon";
+import { MaterialIcon } from "@/components/ui";
 import { HOW_IT_WORKS_SECTION_ID } from "./routes";
 
 const HOW_IT_WORKS_STEPS = [
@@ -42,7 +42,7 @@ export function HowItWorks() {
             className="flex min-w-0 flex-col items-start gap-3 rounded-md border border-hairline bg-surface-card p-6"
           >
             <span className="flex size-8 items-center justify-center rounded-md border border-hairline-soft bg-surface-soft text-ink">
-              <LandingIcon name={step.icon} size="sm" />
+              <MaterialIcon name={step.icon} size="sm" />
             </span>
             <h3 className="type-heading-sm-mixed">{step.title}</h3>
             <p className="type-body-xs text-body">{step.body}</p>

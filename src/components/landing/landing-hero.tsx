@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { JobCard, StatusBadge } from "@/components/domain";
-import { Button } from "@/components/ui";
-import { LandingIcon } from "./landing-icon";
+import { Button, MaterialIcon } from "@/components/ui";
 import { LANDING_ROUTES } from "./routes";
 import { WaveIndicator } from "./wave-indicator";
 
@@ -30,7 +29,7 @@ export function LandingHero() {
           <Button asChild variant="tertiary" size="tertiary">
             <Link href={LANDING_ROUTES.assessor}>
               Za procjenitelje
-              <LandingIcon name="arrow_forward" size="sm" />
+              <MaterialIcon name="arrow_forward" size="sm" />
             </Link>
           </Button>
         </div>

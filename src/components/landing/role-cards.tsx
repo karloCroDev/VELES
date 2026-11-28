@@ -1,6 +1,5 @@
 import Link from "next/link";
-import { Button } from "@/components/ui";
-import { LandingIcon } from "./landing-icon";
+import { Button, MaterialIcon } from "@/components/ui";
 import { LANDING_ROUTES, ROLES_SECTION_ID } from "./routes";
 
 type RoleEntry = {
@@ -57,7 +56,7 @@ export function RoleCards() {
             className="flex min-w-0 flex-col items-start gap-4 rounded-md border border-hairline bg-surface-card p-6 sm:p-8"
           >
             <span className="flex size-10 items-center justify-center rounded-md border border-hairline-soft bg-surface-soft text-ink">
-              <LandingIcon name={role.icon} size="sm" />
+              <MaterialIcon name={role.icon} size="sm" />
             </span>
             <div className="flex w-full flex-col gap-0.5">
               <h3 className="type-heading-md">{role.title}</h3>
@@ -66,7 +65,7 @@ export function RoleCards() {
             <ul className="flex w-full flex-col gap-2">
               {role.points.map((point) => (
                 <li key={point} className="flex w-full items-start gap-2 type-body-xs text-ink">
-                  <LandingIcon name="check" size="xs" className="mt-[3px]" />
+                  <MaterialIcon name="check" size="xs" className="mt-[3px]" />
                   <span className="min-w-0 flex-1">{point}</span>
                 </li>
               ))}
@@ -74,7 +73,7 @@ export function RoleCards() {
             <Button asChild variant="secondary">
               <Link href={role.href}>
                 {role.cta}
-                <LandingIcon name="arrow_forward" size="sm" />
+                <MaterialIcon name="arrow_forward" size="sm" />
               </Link>
             </Button>
           </article>
