@@ -16,6 +16,10 @@ export const OWNERSHIP_ARTIFACT_PATHS = {
 export const SNARK_SCALAR_FIELD =
   21888242871839275222246405745257275088548364400416034343698204186575808495617n;
 
+/** Registry BabyJubJub public key. */
+// A type alias, not an interface, so it stays assignable to Prisma `Json`.
+export type RegistryPublicKey = { ax: string; ay: string };
+
 /** Decimal-string field elements, ready for JSON download and circuit input. */
 export interface OwnershipCredentialData {
   /** The Client's wallet; the proof only verifies for this `msg.sender`. */
@@ -26,7 +30,7 @@ export interface OwnershipCredentialData {
   salt: string;
   /** Unix seconds. */
   expiry: number;
-  registryKey: { ax: string; ay: string };
+  registryKey: RegistryPublicKey;
   signature: { r8x: string; r8y: string; s: string };
 }
 

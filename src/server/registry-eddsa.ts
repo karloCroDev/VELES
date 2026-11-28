@@ -4,10 +4,15 @@ import {
   SNARK_SCALAR_FIELD,
   ownershipCredentialMessage,
   type OwnershipCredentialData,
+  type RegistryPublicKey,
 } from "@/lib/ownership-credential";
 
 type Eddsa = Awaited<ReturnType<typeof buildEddsa>>;
 let eddsaPromise: Promise<Eddsa> | null = null;
+
+function getEddsa(): Promise<Eddsa> {
+  return (eddsaPromise ??= buildEddsa());
+}
 
 function registryPrivateKey(privateKeyHex?: string): Buffer {
   const hex = (privateKeyHex ?? process.env.REGISTRY_EDDSA_PRIVATE_KEY ?? "").replace(/^0x/, "");
@@ -18,9 +23,8 @@ function registryPrivateKey(privateKeyHex?: string): Buffer {
 }
 
 /** Registry BabyJubJub public key as decimal strings (stored in `JobMarket`). */
-export async function getRegistryPublicKey(privateKeyHex?: string): Promise<{ ax: string; ay: string }> {
-  eddsaPromise ??= buildEddsa();
-  const eddsa = await eddsaPromise;
+export async function getRegistryPublicKey(privateKeyHex?: string): Promise<RegistryPublicKey> {
+  const eddsa = await getEddsa();
   const [ax, ay] = eddsa.prv2pub(registryPrivateKey(privateKeyHex));
   return { ax: eddsa.F.toObject(ax).toString(), ay: eddsa.F.toObject(ay).toString() };
 }
@@ -39,8 +43,7 @@ export async function signOwnershipCredential(
   fields: { clientAddress: `0x${string}`; category: number; vinHash: string; expiry: number },
   privateKeyHex?: string
 ): Promise<OwnershipCredentialData> {
-  eddsaPromise ??= buildEddsa();
-  const eddsa = await eddsaPromise;
+  const eddsa = await getEddsa();
   const key = registryPrivateKey(privateKeyHex);
   const salt = deriveSalt(key, fields.vinHash);
   const message = await ownershipCredentialMessage({ ...fields, salt });

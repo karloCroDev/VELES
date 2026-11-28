@@ -105,14 +105,4 @@ export const jobMarketAbi = [
     ],
     anonymous: false,
   },
-  {
-    type: "event",
-    name: "JobCancelled",
-    inputs: [
-      { name: "jobId", type: "uint256", indexed: true },
-      { name: "client", type: "address", indexed: true },
-      { name: "refund", type: "uint256", indexed: false },
-    ],
-    anonymous: false,
-  },
 ] as const;

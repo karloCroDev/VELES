@@ -14,7 +14,7 @@ import { requireAuthSession } from "@/server/siwe-session";
 /** Encrypted description + photos (10 × 10 MB JPG/PNG, base64-inflated) must fit. */
 export const MAX_ENCRYPTED_UPLOAD_BYTES = 150 * 1024 * 1024;
 
-const recordSchema = z.object({
+export const recordSchema = z.object({
   txHash: z.string().refine((v) => isHash(v), "Invalid transaction hash") as z.ZodType<`0x${string}`>,
   location: z.string().trim().min(3).max(200),
   // Raw AES-256 key: 32 bytes = 44 base64 characters.

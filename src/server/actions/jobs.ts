@@ -1,21 +1,15 @@
 "use server";
 
-import { cookies } from "next/headers";
+import type { z } from "zod";
 import type { JobStatus } from "@/lib/job-market";
-import { recordPostedJob, syncJobStatus } from "@/server/jobs";
-import { SESSION_COOKIE_NAME } from "@/server/siwe-session";
+import { recordPostedJob, syncJobStatus, type recordSchema } from "@/server/jobs";
+import { sessionToken } from "@/server/siwe-session";
 import { toActionError, type ActionResult } from "./result";
 
-async function sessionToken() {
-  return (await cookies()).get(SESSION_COOKIE_NAME)?.value ?? null;
-}
-
 /** Called by the Client after the `postJob` receipt: stores location and the description key. */
-export async function recordPostedJobAction(input: {
-  txHash: `0x${string}`;
-  location: string;
-  descriptionKey: string;
-}): Promise<ActionResult<{ job: { onChainJobId: number; status: string; price: string } }>> {
+export async function recordPostedJobAction(
+  input: z.input<typeof recordSchema>
+): Promise<ActionResult<{ job: { onChainJobId: number; status: string; price: string } }>> {
   try {
     return { ok: true, job: await recordPostedJob(await sessionToken(), input) };
   } catch (err) {

@@ -1,7 +1,8 @@
 import { getAddress, isAddress, toHex } from "viem";
 import { z } from "zod";
 import { jobMarketAbi } from "@/lib/job-market";
-import { SNARK_SCALAR_FIELD, type OwnershipCredentialData } from "@/lib/ownership-credential";
+import { ASSET_CATEGORIES } from "@/components/domain";
+import { SNARK_SCALAR_FIELD, type OwnershipCredentialData, type RegistryPublicKey } from "@/lib/ownership-credential";
 import { getJobMarketAddress, getPublicClient, hasSuperAdminRole } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { signOwnershipCredential } from "@/server/registry-eddsa";
@@ -24,10 +25,10 @@ export interface IssuedOwnershipCredential {
   createdAt: string;
 }
 
-/** Highest asset category bit index (`ASSET_CATEGORIES` has 14 entries; JobMarket prices bits 0-13). */
-const MAX_CATEGORY = 13;
+/** Highest asset category bit index (JobMarket prices bits 0-13). */
+const MAX_CATEGORY = ASSET_CATEGORIES.length - 1;
 
-const issueSchema = z.object({
+export const issueSchema = z.object({
   clientAddress: z
     .string()
     .refine((v) => isAddress(v), "Invalid Client address")
@@ -133,7 +134,7 @@ export async function getCategoryPrice(category: number): Promise<bigint> {
 }
 
 /** Registry public key that `JobMarket` enforces, as 32-byte hex (for display). */
-export async function getOnChainRegistryKey(): Promise<{ ax: string; ay: string }> {
+export async function getOnChainRegistryKey(): Promise<RegistryPublicKey> {
   const client = getPublicClient();
   const address = getJobMarketAddress();
   const [ax, ay] = await Promise.all([

@@ -4,6 +4,7 @@ import * as React from "react";
 import { Callout, CategoryTile, PageHeader, SectionCard, StatusBadge } from "@/components/domain";
 import { PageContent, TopBar } from "@/components/shell";
 import { Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
+import type { RegistryPublicKey } from "@/lib/ownership-credential";
 import { getRegistryOverviewAction, issueOwnershipCredentialAction } from "@/server/actions/registry";
 import type { IssuedOwnershipCredential } from "@/server/registry";
 import { OWNERSHIP_STATUS_LABEL, REGISTRY_CATEGORIES, type OwnershipCredential } from "./data";
@@ -64,7 +65,7 @@ function categoryLabel(bit: number) {
 
 export function RegistryView() {
   const [issued, setIssued] = React.useState<OwnershipCredential[]>([]);
-  const [registryKey, setRegistryKey] = React.useState<{ ax: string; ay: string } | null>(null);
+  const [registryKey, setRegistryKey] = React.useState<RegistryPublicKey | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const [form, setForm] = React.useState<FormState>(INITIAL_FORM);
   const [submitted, setSubmitted] = React.useState(false);
