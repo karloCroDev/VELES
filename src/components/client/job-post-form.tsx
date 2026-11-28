@@ -3,14 +3,16 @@
 import * as React from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
+import { formatUnits } from "viem";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAccount, usePublicClient, useReadContract, useWalletClient } from "wagmi";
 import { Button, MaterialIcon } from "@/components/ui";
 import { Callout, CategoryTile, SectionCard } from "@/components/domain";
 import { cn } from "@/lib/utils";
 import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
-import { getConfiguredMockEurcAddress, mockEurcAbi } from "@/lib/meurc";
+import { MEURC_DECIMALS, getConfiguredMockEurcAddress, mockEurcAbi } from "@/lib/meurc";
 import { recordPostedJobAction } from "@/server/actions/jobs";
+import { claimOwnershipCredentialsAction } from "@/server/actions/registry";
 import {
   formatMeurc,
   splitEscrow,
@@ -63,7 +65,13 @@ export function ClientJobPostForm({ credentials }: { credentials: OwnershipCrede
     args: address ? [address] : undefined,
     query: { enabled: Boolean(address && meurcAddress) },
   });
-  const balance = balanceRaw === undefined ? null : Number(balanceRaw) / 1e6;
+  const balance = balanceRaw === undefined ? null : Number(formatUnits(balanceRaw, MEURC_DECIMALS));
+
+  const hasSignedCredential = credentials.some((c) => c.data);
+  React.useEffect(() => {
+    // Rendering must not write; mark the Credentials claimed once they reached the browser.
+    if (hasSignedCredential) void claimOwnershipCredentialsAction();
+  }, [hasSignedCredential]);
 
   const form = useForm<ClientJobPostValues>({
     resolver: zodResolver(clientJobPostSchema),

@@ -1,10 +1,9 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { toHex } from "viem";
-import { jobMarketAbi } from "@/lib/job-market";
-import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import {
+  claimOwnershipCredentials,
+  getOnChainRegistryKey,
   issueOwnershipCredential,
   listIssuedOwnershipCredentials,
   type IssuedOwnershipCredential,
@@ -36,13 +35,17 @@ export async function getRegistryOverviewAction(): Promise<
 > {
   try {
     const credentials = await listIssuedOwnershipCredentials(await sessionToken());
-    const client = getPublicClient();
-    const address = getJobMarketAddress();
-    const [ax, ay] = await Promise.all([
-      client.readContract({ address, abi: jobMarketAbi, functionName: "registryAx" }),
-      client.readContract({ address, abi: jobMarketAbi, functionName: "registryAy" }),
-    ]);
-    return { ok: true, credentials, registryKey: { ax: toHex(ax, { size: 32 }), ay: toHex(ay, { size: 32 }) } };
+    return { ok: true, credentials, registryKey: await getOnChainRegistryKey() };
+  } catch (err) {
+    return toActionError(err);
+  }
+}
+
+/** Called once the Client's browser has downloaded their Credentials. */
+export async function claimOwnershipCredentialsAction(): Promise<ActionResult<object>> {
+  try {
+    await claimOwnershipCredentials(await sessionToken());
+    return { ok: true };
   } catch (err) {
     return toActionError(err);
   }

@@ -1,7 +1,8 @@
-import { getAddress, isAddress } from "viem";
+import { getAddress, isAddress, toHex } from "viem";
 import { z } from "zod";
+import { jobMarketAbi } from "@/lib/job-market";
 import { SNARK_SCALAR_FIELD, type OwnershipCredentialData } from "@/lib/ownership-credential";
-import { hasSuperAdminRole } from "@/server/chain";
+import { getJobMarketAddress, getPublicClient, hasSuperAdminRole } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { signOwnershipCredential } from "@/server/registry-signer";
 import { requireAuthSession, type AuthenticatedSession } from "@/server/siwe-session";
@@ -96,13 +97,48 @@ export async function listIssuedOwnershipCredentials(
   return rows.map(toIssued);
 }
 
-/** The Client downloads their unexpired Credentials; first download marks them claimed. */
-export async function claimOwnershipCredentials(
+function clientCredentialsWhere(address: `0x${string}`) {
+  return { ownerAddress: address, expiresAt: { gt: new Date() } };
+}
+
+/** The session Client's unexpired Credentials. Read-only, so safe during render. */
+export async function listClientOwnershipCredentials(
   token: string | null | undefined
 ): Promise<IssuedOwnershipCredential[]> {
   const session = await requireAuthSession(token);
-  const where = { ownerAddress: session.address, expiresAt: { gt: new Date() } };
-  await prisma.ownershipCredential.updateMany({ where: { ...where, claimedAt: null }, data: { claimedAt: new Date() } });
-  const rows = await prisma.ownershipCredential.findMany({ where, orderBy: { createdAt: "desc" } });
+  const rows = await prisma.ownershipCredential.findMany({
+    where: clientCredentialsWhere(session.address),
+    orderBy: { createdAt: "desc" },
+  });
   return rows.map(toIssued);
+}
+
+/** Marks the session Client's unexpired Credentials as claimed (downloaded) on first download. */
+export async function claimOwnershipCredentials(token: string | null | undefined): Promise<void> {
+  const session = await requireAuthSession(token);
+  await prisma.ownershipCredential.updateMany({
+    where: { ...clientCredentialsWhere(session.address), claimedAt: null },
+    data: { claimedAt: new Date() },
+  });
+}
+
+/** `JobMarket.categoryPrice` in mEURC base units. */
+export async function getCategoryPrice(category: number): Promise<bigint> {
+  return getPublicClient().readContract({
+    address: getJobMarketAddress(),
+    abi: jobMarketAbi,
+    functionName: "categoryPrice",
+    args: [category],
+  });
+}
+
+/** Registry public key that `JobMarket` enforces, as 32-byte hex (for display). */
+export async function getOnChainRegistryKey(): Promise<{ ax: string; ay: string }> {
+  const client = getPublicClient();
+  const address = getJobMarketAddress();
+  const [ax, ay] = await Promise.all([
+    client.readContract({ address, abi: jobMarketAbi, functionName: "registryAx" }),
+    client.readContract({ address, abi: jobMarketAbi, functionName: "registryAy" }),
+  ]);
+  return { ax: toHex(ax, { size: 32 }), ay: toHex(ay, { size: 32 }) };
 }

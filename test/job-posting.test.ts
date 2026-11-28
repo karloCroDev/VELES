@@ -13,6 +13,7 @@ import {
   SuperAdminRequiredError,
   claimOwnershipCredentials,
   issueOwnershipCredential,
+  listClientOwnershipCredentials,
   listIssuedOwnershipCredentials,
 } from "@/server/registry";
 import { findClientJob, listClientJobs, recordPostedJob, syncJobStatus } from "@/server/jobs";
@@ -140,9 +141,19 @@ describe("Simulated Registry issues ownership Credentials", () => {
 
   it("hands Credentials only to their owner", async () => {
     const issued = await issueCarCredential();
-    const mine = await claimOwnershipCredentials(tokens.client);
+    const mine = await listClientOwnershipCredentials(tokens.client);
     expect(mine.map((c) => c.id)).toContain(issued.id);
-    expect(await claimOwnershipCredentials(tokens.stranger)).toEqual([]);
+    expect(await listClientOwnershipCredentials(tokens.stranger)).toEqual([]);
+  });
+
+  it("marks Credentials claimed only when the Client claims them, not when listing", async () => {
+    const issued = await issueCarCredential();
+    const claimedAt = async () =>
+      (await listIssuedOwnershipCredentials(tokens.admin)).find((c) => c.id === issued.id)?.claimedAt;
+    await listClientOwnershipCredentials(tokens.client);
+    expect(await claimedAt()).toBeNull();
+    await claimOwnershipCredentials(tokens.client);
+    expect(await claimedAt()).not.toBeNull();
   });
 });
 
@@ -175,7 +186,7 @@ describe("Client posts and cancels a Job", () => {
     expect(new TextDecoder().decode(stored)).not.toContain("branik");
     expect((await decryptJobPayload(new Uint8Array(stored), encrypted.key)).description).toBe(DETAILED_DESCRIPTION);
 
-    const [credential] = await claimOwnershipCredentials(tokens.client);
+    const [credential] = await listClientOwnershipCredentials(tokens.client);
     const block = await anvil.publicClient.getBlock();
     const proof = await proveOwnership(credential.credential, CLIENT.address, Number(block.timestamp), ARTIFACTS);
 
