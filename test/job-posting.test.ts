@@ -15,7 +15,7 @@ import {
   issueOwnershipCredential,
   listIssuedOwnershipCredentials,
 } from "@/server/registry";
-import { recordPostedJob, syncJobStatus } from "@/server/jobs";
+import { findClientJob, listClientJobs, recordPostedJob, syncJobStatus } from "@/server/jobs";
 import { POST as uploadToIpfs } from "@/app/api/ipfs/route";
 import { getRegistryPublicKey } from "@/server/registry-signer";
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
@@ -233,6 +233,24 @@ describe("Client posts and cancels a Job", () => {
     expect(JSON.stringify(onChain, (_, v) => (typeof v === "bigint" ? v.toString() : v))).not.toMatch(/Ilica|WVWZZZ/);
   });
 
+  it("shows the recorded Job only to its Client, as an open 100 mEURC car Job", async () => {
+    const id = String(jobId);
+    expect((await listClientJobs(tokens.client)).map((j) => j.id)).toContain(id);
+    expect(await findClientJob(tokens.client, id)).toMatchObject({
+      id,
+      status: "Otvoren",
+      categoryLabel: "Osobni automobil",
+      publicSummary: PUBLIC_SUMMARY,
+      location: "Ilica 242, Zagreb",
+      escrowMeurc: 100,
+      transactions: [{ method: "postJob", txHash }],
+    });
+    expect((await listClientJobs(tokens.stranger)).map((j) => j.id)).not.toContain(id);
+    expect(await findClientJob(tokens.stranger, id)).toBeNull();
+    expect(await findClientJob(tokens.client, "not-a-job")).toBeNull();
+    await expect(listClientJobs(null)).rejects.toBeInstanceOf(AuthUnauthorizedError);
+  });
+
   it("refunds the full escrow on cancel and syncs status to CANCELLED", async () => {
     const balance = () =>
       anvil.publicClient.readContract({ address: meurc, abi: mockEurcAbi, functionName: "balanceOf", args: [CLIENT.address] });
@@ -241,5 +259,6 @@ describe("Client posts and cancels a Job", () => {
 
     expect(await balance()).toBe(before + price);
     expect(await syncJobStatus(tokens.client, Number(jobId))).toBe("CANCELLED");
+    expect((await findClientJob(tokens.client, String(jobId)))?.status).toBe("Otkazan");
   });
 });

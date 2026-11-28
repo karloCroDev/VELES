@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { cookies } from "next/headers";
 import { SiweMessage, generateNonce } from "siwe";
 import { getAddress } from "viem";
 import {
@@ -13,6 +14,11 @@ import { prisma } from "@/server/db";
 export { buildSiweMessageParams, type SiweMessageBuildResult };
 
 export const SESSION_COOKIE_NAME = "veles_session";
+
+/** Session token from the request cookies (Server Components and Server Actions). */
+export async function sessionToken(): Promise<string | null> {
+  return (await cookies()).get(SESSION_COOKIE_NAME)?.value ?? null;
+}
 /** Pre-auth cookie binding a pending SIWE nonce to the browser that requested it. */
 export const SIWE_NONCE_COOKIE_NAME = "veles_siwe_nonce";
 export const SUPPORTED_SIWE_CHAIN_IDS = [

@@ -1,6 +1,11 @@
-import { isAddressEqual, isHash, parseEventLogs } from "viem";
+import { formatUnits, isAddressEqual, isHash, parseEventLogs } from "viem";
 import { z } from "zod";
+import type { Job } from "@prisma/client";
+import { formatHrDate } from "@/components/admin/logic";
+import { formatMeurc, type ClientJob, type JobStatus as ClientJobStatus } from "@/components/client/data";
+import { ASSET_CATEGORIES } from "@/components/domain";
 import { JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import { MEURC_DECIMALS } from "@/lib/meurc";
 import { geocode } from "@/server/adapters/nominatim";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
@@ -57,6 +62,7 @@ export async function recordPostedJob(
       category: posted.args.category,
       price: posted.args.price.toString(),
       descriptionCid: posted.args.descriptionCid,
+      publicSummary: posted.args.publicSummary,
       descriptionKey,
       location,
       latitude: point?.lat ?? null,
@@ -78,4 +84,54 @@ export async function syncJobStatus(token: string | null | undefined, onChainJob
   const status = JOB_STATUSES[job.status];
   await prisma.job.updateMany({ where: { onChainJobId }, data: { status } });
   return status;
+}
+
+const CLIENT_JOB_STATUS: Record<JobStatus, ClientJobStatus> = {
+  OPEN: "Otvoren",
+  ASSIGNED: "Dodijeljen",
+  REPORT_SUBMITTED: "Izvještaj predan",
+  COMPLETED: "Završen",
+  CANCELLED: "Otkazan",
+  EXPIRED: "Istekao",
+  DISPUTED: "U sporu",
+};
+
+function toClientJob(job: Job): ClientJob {
+  const category = ASSET_CATEGORIES[job.category];
+  const escrowMeurc = Number(formatUnits(BigInt(job.price), MEURC_DECIMALS));
+  return {
+    id: String(job.onChainJobId),
+    categoryLabel: category.label,
+    icon: category.icon,
+    city: job.location,
+    status: CLIENT_JOB_STATUS[job.status as JobStatus],
+    publicSummary: job.publicSummary,
+    detailedDescription: "Detaljan opis i slike šifrirani su na IPFS-u i vidljivi samo dodijeljenom procjenitelju.",
+    cardSummary: job.publicSummary,
+    cardMeta: formatMeurc(escrowMeurc),
+    cardAction: "Prati posao",
+    escrowMeurc,
+    postedAt: formatHrDate(job.createdAt),
+    location: job.location,
+    photoCount: 0,
+    timeline: [
+      { title: "Objavljeno", description: `${formatMeurc(escrowMeurc)} zaključano u escrowu`, state: "done" },
+    ],
+    transactions: [{ method: "postJob", txHash: job.txHash as `0x${string}` }],
+  };
+}
+
+/** The session Client's own Jobs, newest first. */
+export async function listClientJobs(token: string | null | undefined): Promise<ClientJob[]> {
+  const { address } = await requireAuthSession(token);
+  const jobs = await prisma.job.findMany({ where: { clientAddress: address }, orderBy: { createdAt: "desc" } });
+  return jobs.map(toClientJob);
+}
+
+/** One of the session Client's Jobs by on-chain jobId, or `null` (unknown id or another Client's Job). */
+export async function findClientJob(token: string | null | undefined, jobId: string): Promise<ClientJob | null> {
+  const { address } = await requireAuthSession(token);
+  if (!/^\d{1,9}$/.test(jobId)) return null;
+  const job = await prisma.job.findFirst({ where: { onChainJobId: Number(jobId), clientAddress: address } });
+  return job ? toClientJob(job) : null;
 }

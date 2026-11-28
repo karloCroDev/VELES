@@ -37,6 +37,8 @@ model Job {
   /// Escrowed mEURC base units (uint256 as decimal string).
   price           String
   descriptionCid  String
+  /// Public damage summary, mirrored from the `JobPosted` event.
+  publicSummary   String   @default("")
   /// AES-256-GCM key (base64) for the encrypted description and photos. Released only per ticket #5 rules.
   descriptionKey  String
   /// Vehicle location as entered by the Client. Never written on chain.
