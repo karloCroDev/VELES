@@ -1,5 +1,8 @@
 import { VELES_PROJECT_NAME } from "@/lib";
 import { ClientJobIntakeForm } from "@/components/client-job-intake-form";
+import { MeurcFaucetCard } from "@/components/meurc-faucet-card";
+import { SiweAuthPanel } from "@/components/siwe-auth-panel";
+import { WalletStatusBar } from "@/components/wallet-status-bar";
 import {
   Accordion,
   AccordionContent,
@@ -310,6 +313,31 @@ export default function HomePage() {
                 <Badge variant="purple">BabyJubJub EdDSA</Badge>
               </div>
             </Card>
+          </div>
+        </section>
+
+        {/* Wallet Connection, SIWE Session & mEURC Testnet Faucet Section */}
+        <section id="wallet-auth" className="space-y-6">
+          <div className="flex flex-col justify-between gap-4 border-b border-hairline pb-3 md:flex-row md:items-end">
+            <div>
+              <p className="type-heading-sm">
+                WALLET CONNECTION, SIWE SESSION & mEURC TESTNET FAUCET
+              </p>
+              <p className="type-body-sm mt-1 text-body">
+                Connect an Ethereum wallet on Foundry Anvil (
+                <InlineCode>31337</InlineCode>) or Sepolia (
+                <InlineCode>11155111</InlineCode>), verify a role-neutral
+                EIP-4361 SIWE <InlineCode>Session</InlineCode>, and mint{" "}
+                <strong>1,000.00 mEURC</strong> test tokens for{" "}
+                <strong>Client</strong> <strong>Job</strong> escrow.
+              </p>
+            </div>
+            <WalletStatusBar />
+          </div>
+
+          <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-2">
+            <SiweAuthPanel />
+            <MeurcFaucetCard />
           </div>
         </section>
 
