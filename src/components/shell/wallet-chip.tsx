@@ -28,12 +28,14 @@ export function WalletChip({ className }: { className?: string }) {
   const { openConnectModal } = useConnectModal();
   const { openAccountModal } = useAccountModal();
 
+  const meurcAddress = getConfiguredMockEurcAddress(chainId);
   const { data: balance } = useReadContract({
-    address: getConfiguredMockEurcAddress(),
+    address: meurcAddress ?? undefined,
+    chainId,
     abi: mockEurcAbi,
     functionName: "balanceOf",
     args: address ? [address] : undefined,
-    query: { enabled: Boolean(isConnected && address) },
+    query: { enabled: Boolean(isConnected && address && meurcAddress) },
   });
 
   const title = isConnected && address ? formatWalletAddress(address) : "Poveži novčanik";

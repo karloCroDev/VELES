@@ -41,6 +41,7 @@ export const ROLE_NAV: Record<AppRole, RoleNavConfig> = {
       },
       { label: "Izvještaji", href: "/client/reports", icon: "description", count: 2 },
       { label: "Obavijesti", href: "/client/notifications", icon: "notifications", count: 3 },
+      { label: "Novčanik i prijava", href: "/client/wallet", icon: "account_balance_wallet" },
     ],
   },
   assessor: {
@@ -58,6 +59,7 @@ export const ROLE_NAV: Record<AppRole, RoleNavConfig> = {
         icon: "verified_user",
         match: ["/assessor/apply", "/assessor/register"],
       },
+      { label: "Novčanik i prijava", href: "/assessor/wallet", icon: "account_balance_wallet" },
     ],
   },
   admin: {
@@ -75,6 +77,7 @@ export const ROLE_NAV: Record<AppRole, RoleNavConfig> = {
       { label: "Sporovi", href: "/admin/disputes", icon: "balance", count: 1 },
       { label: "Registar (simulacija)", href: "/admin/registry", icon: "account_balance" },
       { label: "Postavke platforme", href: "/admin/settings", icon: "tune" },
+      { label: "Novčanik i prijava", href: "/admin/wallet", icon: "account_balance_wallet" },
     ],
   },
 };
