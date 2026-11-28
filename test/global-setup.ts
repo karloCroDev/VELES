@@ -7,7 +7,8 @@ export default function setup() {
   if (circuits.some((name) => !existsSync(`public/circuits/${name}.zkey`))) {
     execFileSync("bash", ["circuits/build.sh"], { stdio: "inherit" });
   }
-  if (!existsSync("contracts/out/JobMarket.sol/JobMarket.json")) {
+  const contracts = ["JobMarket", "AssessorRegistry"];
+  if (contracts.some((name) => !existsSync(`contracts/out/${name}.sol/${name}.json`))) {
     execFileSync("pnpm", ["build:contracts"], { stdio: "inherit" });
   }
 }
