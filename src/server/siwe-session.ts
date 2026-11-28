@@ -13,6 +13,8 @@ import { prisma } from "@/server/db";
 export { buildSiweMessageParams, type SiweMessageBuildResult };
 
 export const SESSION_COOKIE_NAME = "veles_session";
+/** Pre-auth cookie binding a pending SIWE nonce to the browser that requested it. */
+export const SIWE_NONCE_COOKIE_NAME = "veles_siwe_nonce";
 export const SUPPORTED_SIWE_CHAIN_IDS = [
   ANVIL_CHAIN_ID,
   SEPOLIA_CHAIN_ID,
@@ -20,6 +22,9 @@ export const SUPPORTED_SIWE_CHAIN_IDS = [
 
 const DEFAULT_NONCE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const SIWE_NONCE_TTL_MS = DEFAULT_NONCE_TTL_MS;
+
+const DEV_SESSION_SECRET = "change-me-in-development";
 
 export interface AuthenticatedSession {
   id: string;
@@ -37,7 +42,19 @@ export class AuthUnauthorizedError extends Error {
 }
 
 function getSessionSecret(secret?: string): string {
-  return secret ?? process.env.SESSION_SECRET ?? "change-me-in-development";
+  if (secret) {
+    return secret;
+  }
+  const configured = process.env.SESSION_SECRET;
+  if (process.env.NODE_ENV === "production") {
+    if (!configured || configured === DEV_SESSION_SECRET) {
+      throw new Error(
+        "SESSION_SECRET must be set to a unique value in production"
+      );
+    }
+    return configured;
+  }
+  return configured || DEV_SESSION_SECRET;
 }
 
 function computeSessionHmac(sessionId: string, secret?: string): string {
@@ -94,6 +111,11 @@ export async function createSiweNonceRecord(ttlMs = DEFAULT_NONCE_TTL_MS): Promi
   sessionId: string;
   expiresAt: Date;
 }> {
+  // Purge expired nonces and sessions so unauthenticated nonce requests cannot grow the table forever.
+  await prisma.session.deleteMany({
+    where: { expiresAt: { lt: new Date() } },
+  });
+
   const nonce = generateNonce();
   const expiresAt = new Date(Date.now() + ttlMs);
   const record = await prisma.session.create({
@@ -114,6 +136,10 @@ export async function createSiweNonceRecord(ttlMs = DEFAULT_NONCE_TTL_MS): Promi
 export async function verifySiweAndCreateSession(params: {
   message: string;
   signature: string;
+  /** Host (e.g. `localhost:3000`) the request was served from; the SIWE message must be bound to it. */
+  expectedDomain: string;
+  /** Pending Session id from the browser's nonce cookie; the nonce must belong to it. */
+  pendingSessionId: string | null | undefined;
   sessionTtlMs?: number;
 }): Promise<{
   session: {
@@ -125,12 +151,26 @@ export async function verifySiweAndCreateSession(params: {
   token: string;
 }> {
   const siweMessage = new SiweMessage(params.message);
-  const verifyResult = await siweMessage.verify({
-    signature: params.signature,
-  });
+  const verifyResult = await siweMessage.verify(
+    {
+      signature: params.signature,
+      domain: params.expectedDomain,
+    },
+    { suppressExceptions: true }
+  );
 
   if (!verifyResult.success) {
-    throw new Error("Invalid SIWE signature");
+    throw new Error("Invalid SIWE signature or domain");
+  }
+
+  let uriHost: string | null = null;
+  try {
+    uriHost = new URL(siweMessage.uri).host;
+  } catch {
+    uriHost = null;
+  }
+  if (uriHost !== params.expectedDomain) {
+    throw new Error("SIWE message URI does not match the expected domain");
   }
 
   if (!isSupportedChainId(siweMessage.chainId)) {
@@ -147,6 +187,10 @@ export async function verifySiweAndCreateSession(params: {
     throw new Error("Invalid or already consumed SIWE nonce");
   }
 
+  if (!params.pendingSessionId || params.pendingSessionId !== pendingSession.id) {
+    throw new Error("SIWE nonce was not issued to this browser");
+  }
+
   if (pendingSession.address !== null) {
     throw new Error("SIWE nonce has already been consumed");
   }
@@ -161,8 +205,14 @@ export async function verifySiweAndCreateSession(params: {
   );
   const rotatedNonce = `consumed_${pendingSession.id}_${generateNonce()}`;
 
-  const updated = await prisma.session.update({
-    where: { id: pendingSession.id },
+  // Compare-and-swap: only one concurrent request can consume a given pending nonce.
+  const consumed = await prisma.session.updateMany({
+    where: {
+      id: pendingSession.id,
+      nonce: siweMessage.nonce,
+      address: null,
+      expiresAt: { gt: new Date() },
+    },
     data: {
       address: checksumAddress,
       nonce: rotatedNonce,
@@ -170,14 +220,18 @@ export async function verifySiweAndCreateSession(params: {
     },
   });
 
+  if (consumed.count !== 1) {
+    throw new Error("SIWE nonce has already been consumed");
+  }
+
   return {
     session: {
-      id: updated.id,
+      id: pendingSession.id,
       address: checksumAddress,
       chainId: siweMessage.chainId,
-      expiresAt: updated.expiresAt,
+      expiresAt,
     },
-    token: signSessionToken(updated.id),
+    token: signSessionToken(pendingSession.id),
   };
 }
 

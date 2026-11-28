@@ -1,11 +1,13 @@
 import {
   formatUnits,
+  isAddress,
   parseUnits,
   type Account,
   type PublicClient,
   type TransactionReceipt,
   type WalletClient,
 } from "viem";
+import { ANVIL_CHAIN_ID, SEPOLIA_CHAIN_ID } from "@/lib/web3-config";
 
 export const MEURC_NAME = "Mock EURC" as const;
 export const MEURC_SYMBOL = "mEURC" as const;
@@ -153,11 +155,21 @@ export const mockEurcAbi = [
   },
 ] as const;
 
-export function getConfiguredMockEurcAddress(): `0x${string}` {
-  const configured =
-    process.env.NEXT_PUBLIC_MOCK_EURC_ADDRESS ||
-    DEFAULT_ANVIL_MOCK_EURC_ADDRESS;
-  return configured as `0x${string}`;
+/**
+ * MockEURC address for the given chain, or `null` when none is configured for it (never falls
+ * back to another chain's address). `NEXT_PUBLIC_*` vars are read statically so Next.js inlines them.
+ */
+export function getConfiguredMockEurcAddress(
+  chainId: number | undefined | null
+): `0x${string}` | null {
+  const raw =
+    chainId === ANVIL_CHAIN_ID
+      ? process.env.NEXT_PUBLIC_MOCK_EURC_ADDRESS_ANVIL ||
+        DEFAULT_ANVIL_MOCK_EURC_ADDRESS
+      : chainId === SEPOLIA_CHAIN_ID
+        ? process.env.NEXT_PUBLIC_MOCK_EURC_ADDRESS_SEPOLIA
+        : undefined;
+  return raw && isAddress(raw.trim()) ? (raw.trim() as `0x${string}`) : null;
 }
 
 export function formatMeurcAmount(
@@ -231,6 +243,10 @@ export async function claimOnChainMeurcFaucet(params: {
   const receipt = await publicClient.waitForTransactionReceipt({
     hash: txHash,
   });
+
+  if (receipt.status !== "success") {
+    throw new Error(`mEURC faucet transaction reverted (tx ${txHash})`);
+  }
 
   const newBalance = await readOnChainMeurcBalance({
     publicClient,

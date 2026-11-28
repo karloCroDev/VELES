@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { privateKeyToAccount } from "viem/accounts";
 import { getAddress } from "viem";
 import { prisma } from "@/server/db";
@@ -25,6 +25,7 @@ const TEST_ACCOUNT_B = privateKeyToAccount(
 );
 
 const createdSessionIds: string[] = [];
+const EXPECTED_DOMAIN = "localhost:3000";
 
 afterAll(async () => {
   if (createdSessionIds.length > 0) {
@@ -70,6 +71,24 @@ describe("SIWE Session Authentication", () => {
     });
   });
 
+  describe("Slice 1b: SESSION_SECRET enforcement", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("refuses to sign sessions in production without a unique SESSION_SECRET", () => {
+      vi.stubEnv("NODE_ENV", "production");
+      vi.stubEnv("SESSION_SECRET", "");
+      expect(() => signSessionToken("cm8prod")).toThrow(/SESSION_SECRET/);
+
+      vi.stubEnv("SESSION_SECRET", "change-me-in-development");
+      expect(() => signSessionToken("cm8prod")).toThrow(/SESSION_SECRET/);
+
+      vi.stubEnv("SESSION_SECRET", "a-real-production-secret");
+      expect(verifySessionToken(signSessionToken("cm8prod"))).toBe("cm8prod");
+    });
+  });
+
   describe("Slice 2: SIWE nonce creation, signature verification, and replay/mismatch protection", () => {
     it("creates a SIWE nonce stored in PostgreSQL Session and verifies a signed EIP-4361 message", async () => {
       const { nonce, sessionId, expiresAt } = await createSiweNonceRecord();
@@ -96,6 +115,8 @@ describe("SIWE Session Authentication", () => {
       const result = await verifySiweAndCreateSession({
         message,
         signature,
+        expectedDomain: EXPECTED_DOMAIN,
+        pendingSessionId: sessionId,
       });
 
       expect(result.session.id).toBe(sessionId);
@@ -121,10 +142,11 @@ describe("SIWE Session Authentication", () => {
       });
       const signature = await TEST_ACCOUNT_A.signMessage({ message });
 
-      await verifySiweAndCreateSession({ message, signature });
+      const opts = { expectedDomain: EXPECTED_DOMAIN, pendingSessionId: sessionId };
+      await verifySiweAndCreateSession({ message, signature, ...opts });
 
       await expect(
-        verifySiweAndCreateSession({ message, signature })
+        verifySiweAndCreateSession({ message, signature, ...opts })
       ).rejects.toThrow(/nonce/i);
     });
 
@@ -143,6 +165,8 @@ describe("SIWE Session Authentication", () => {
         verifySiweAndCreateSession({
           message,
           signature: mismatchedSignature,
+          expectedDomain: EXPECTED_DOMAIN,
+          pendingSessionId: sessionId,
         })
       ).rejects.toThrow();
     });
@@ -159,8 +183,108 @@ describe("SIWE Session Authentication", () => {
       const signature = await TEST_ACCOUNT_A.signMessage({ message });
 
       await expect(
-        verifySiweAndCreateSession({ message, signature })
+        verifySiweAndCreateSession({
+          message,
+          signature,
+          expectedDomain: EXPECTED_DOMAIN,
+          pendingSessionId: sessionId,
+        })
       ).rejects.toThrow(/chain/i);
+    });
+
+    it("rejects messages bound to another domain or URI (phishing relay)", async () => {
+      const { nonce, sessionId } = await createSiweNonceRecord();
+      createdSessionIds.push(sessionId);
+
+      const foreign = buildSiweMessageParams({
+        address: TEST_ACCOUNT_A.address,
+        chainId: 31337,
+        nonce,
+        domain: "evil.example",
+        uri: "https://evil.example",
+      });
+      const foreignSig = await TEST_ACCOUNT_A.signMessage({ message: foreign.message });
+      await expect(
+        verifySiweAndCreateSession({
+          message: foreign.message,
+          signature: foreignSig,
+          expectedDomain: EXPECTED_DOMAIN,
+          pendingSessionId: sessionId,
+        })
+      ).rejects.toThrow(/domain/i);
+
+      const wrongUri = buildSiweMessageParams({
+        address: TEST_ACCOUNT_A.address,
+        chainId: 31337,
+        nonce,
+        domain: EXPECTED_DOMAIN,
+        uri: "https://evil.example/login",
+      });
+      const wrongUriSig = await TEST_ACCOUNT_A.signMessage({ message: wrongUri.message });
+      await expect(
+        verifySiweAndCreateSession({
+          message: wrongUri.message,
+          signature: wrongUriSig,
+          expectedDomain: EXPECTED_DOMAIN,
+          pendingSessionId: sessionId,
+        })
+      ).rejects.toThrow(/uri/i);
+
+      const pending = await prisma.session.findUnique({ where: { id: sessionId } });
+      expect(pending?.address).toBeNull();
+    });
+
+    it("rejects a nonce presented by a browser it was not issued to", async () => {
+      const issued = await createSiweNonceRecord();
+      const other = await createSiweNonceRecord();
+      createdSessionIds.push(issued.sessionId, other.sessionId);
+
+      const { message } = buildSiweMessageParams({
+        address: TEST_ACCOUNT_A.address,
+        chainId: 31337,
+        nonce: issued.nonce,
+      });
+      const signature = await TEST_ACCOUNT_A.signMessage({ message });
+
+      for (const pendingSessionId of [null, other.sessionId]) {
+        await expect(
+          verifySiweAndCreateSession({
+            message,
+            signature,
+            expectedDomain: EXPECTED_DOMAIN,
+            pendingSessionId,
+          })
+        ).rejects.toThrow(/browser/i);
+      }
+    });
+
+    it("lets only one of two concurrent verifications consume a nonce", async () => {
+      const { nonce, sessionId } = await createSiweNonceRecord();
+      createdSessionIds.push(sessionId);
+      const { message } = buildSiweMessageParams({
+        address: TEST_ACCOUNT_A.address,
+        chainId: 31337,
+        nonce,
+      });
+      const signature = await TEST_ACCOUNT_A.signMessage({ message });
+      const opts = { message, signature, expectedDomain: EXPECTED_DOMAIN, pendingSessionId: sessionId };
+
+      const results = await Promise.allSettled([
+        verifySiweAndCreateSession(opts),
+        verifySiweAndCreateSession(opts),
+      ]);
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
+    });
+
+    it("purges expired nonce rows when a new nonce is created", async () => {
+      const stale = await createSiweNonceRecord(-1_000);
+      createdSessionIds.push(stale.sessionId);
+      const fresh = await createSiweNonceRecord();
+      createdSessionIds.push(fresh.sessionId);
+
+      expect(await prisma.session.findUnique({ where: { id: stale.sessionId } })).toBeNull();
+      expect(await prisma.session.findUnique({ where: { id: fresh.sessionId } })).not.toBeNull();
     });
   });
 
@@ -183,7 +307,12 @@ describe("SIWE Session Authentication", () => {
         nonce,
       });
       const signature = await TEST_ACCOUNT_A.signMessage({ message });
-      const { token } = await verifySiweAndCreateSession({ message, signature });
+      const { token } = await verifySiweAndCreateSession({
+        message,
+        signature,
+        expectedDomain: EXPECTED_DOMAIN,
+        pendingSessionId: sessionId,
+      });
 
       const activeSession = await requireAuthSession(token);
       expect(activeSession.id).toBe(sessionId);
@@ -210,6 +339,8 @@ describe("SIWE Session Authentication", () => {
       const { token: expiredToken } = await verifySiweAndCreateSession({
         message: expiredMsg.message,
         signature: expiredSig,
+        expectedDomain: EXPECTED_DOMAIN,
+        pendingSessionId: expiredNonce.sessionId,
         sessionTtlMs: -5_000,
       });
 
@@ -251,6 +382,8 @@ describe("SIWE Session Authentication", () => {
       const { token: tokenA } = await verifySiweAndCreateSession({
         message: msgA.message,
         signature: sigA,
+        expectedDomain: EXPECTED_DOMAIN,
+        pendingSessionId: nonceA.sessionId,
       });
 
       const keptRes = await syncSessionWithWalletAddress({
@@ -285,6 +418,8 @@ describe("SIWE Session Authentication", () => {
       const { token: tokenDisconnect } = await verifySiweAndCreateSession({
         message: msgDisconnect.message,
         signature: sigDisconnect,
+        expectedDomain: EXPECTED_DOMAIN,
+        pendingSessionId: nonceDisconnect.sessionId,
       });
 
       const disconnectedRes = await syncSessionWithWalletAddress({
@@ -310,7 +445,12 @@ describe("SIWE Session Authentication", () => {
         nonce,
       });
       const signature = await TEST_ACCOUNT_A.signMessage({ message });
-      const { token } = await verifySiweAndCreateSession({ message, signature });
+      const { token } = await verifySiweAndCreateSession({
+        message,
+        signature,
+        expectedDomain: EXPECTED_DOMAIN,
+        pendingSessionId: sessionId,
+      });
 
       // Valid Cookie header -> 200
       const okResponse = await getAuthSessionRoute(
@@ -368,6 +508,8 @@ describe("SIWE Session Authentication", () => {
       const { token: expToken } = await verifySiweAndCreateSession({
         message: expMsg.message,
         signature: expSig,
+        expectedDomain: EXPECTED_DOMAIN,
+        pendingSessionId: expNonce.sessionId,
         sessionTtlMs: -1_000,
       });
 
@@ -379,6 +521,14 @@ describe("SIWE Session Authentication", () => {
         })
       );
       expect(expiredResponse.status).toBe(401);
+
+      // Malformed percent-encoding in cookie -> 401, not 500
+      const malformedResponse = await getAuthSessionRoute(
+        new Request("http://localhost:3000/api/auth/session", {
+          headers: { cookie: `${SESSION_COOKIE_NAME}=%E0%A4%A` },
+        })
+      );
+      expect(malformedResponse.status).toBe(401);
     });
   });
 });

@@ -2,7 +2,7 @@ import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:chil
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createPublicClient,
   createWalletClient,
@@ -105,7 +105,26 @@ describe("mEURC 6-decimal formatting, parsing, and ABI constants", () => {
     expect(DEFAULT_ANVIL_MOCK_EURC_ADDRESS).toBe(
       "0x5FbDB2315678afecb367f032d93F642f64180aa3"
     );
-    expect(getConfiguredMockEurcAddress()).toMatch(/^0x[a-fA-F0-9]{40}$/);
+    expect(getConfiguredMockEurcAddress(31337)).toMatch(/^0x[a-fA-F0-9]{40}$/);
+    expect(getConfiguredMockEurcAddress(1)).toBeNull();
+  });
+
+  it("never falls back to the Anvil address on Sepolia", () => {
+    vi.stubEnv("NEXT_PUBLIC_MOCK_EURC_ADDRESS_SEPOLIA", "");
+    expect(getConfiguredMockEurcAddress(11155111)).toBeNull();
+
+    vi.stubEnv(
+      "NEXT_PUBLIC_MOCK_EURC_ADDRESS_SEPOLIA",
+      "0x1111111111111111111111111111111111111111"
+    );
+    expect(getConfiguredMockEurcAddress(11155111)).toBe(
+      "0x1111111111111111111111111111111111111111"
+    );
+    expect(getConfiguredMockEurcAddress(31337)).toBe(DEFAULT_ANVIL_MOCK_EURC_ADDRESS);
+
+    vi.stubEnv("NEXT_PUBLIC_MOCK_EURC_ADDRESS_SEPOLIA", "not-an-address");
+    expect(getConfiguredMockEurcAddress(11155111)).toBeNull();
+    vi.unstubAllEnvs();
   });
 
   it("formats and parses 6-decimal mEURC base units accurately", () => {
@@ -181,6 +200,42 @@ describe("mEURC 6-decimal formatting, parsing, and ABI constants", () => {
         authenticatedAddress: walletAddr.toLowerCase(),
       })
     ).toEqual({ allowed: true, reason: "ready" });
+
+    expect(
+      canClaimMeurcFaucet({
+        isConnected: true,
+        connectedAddress: walletAddr,
+        chainId: 11155111,
+        isSiweAuthenticated: true,
+        authenticatedAddress: walletAddr,
+        hasContractAddress: false,
+      })
+    ).toEqual({ allowed: false, reason: "contract_not_configured" });
+  });
+});
+
+describe("claimOnChainMeurcFaucet receipt handling", () => {
+  it("throws instead of reporting success when the faucet transaction reverts", async () => {
+    const txHash = `0x${"ab".repeat(32)}` as const;
+    const readContract = vi.fn();
+    const walletClient = {
+      chain: foundry,
+      writeContract: vi.fn().mockResolvedValue(txHash),
+    } as unknown as WalletClient;
+    const publicClient = {
+      waitForTransactionReceipt: vi.fn().mockResolvedValue({ status: "reverted" }),
+      readContract,
+    } as unknown as PublicClient;
+
+    await expect(
+      claimOnChainMeurcFaucet({
+        walletClient,
+        publicClient,
+        meurcAddress: DEFAULT_ANVIL_MOCK_EURC_ADDRESS,
+        account: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+      })
+    ).rejects.toThrow(/reverted/);
+    expect(readContract).not.toHaveBeenCalled();
   });
 });
 
@@ -203,6 +258,16 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
       ["--port", String(port), "--host", "127.0.0.1", "--chain-id", "31337", "--silent"],
       { stdio: "pipe" }
     );
+    const spawnFailure = new Promise<never>((_, reject) => {
+      anvilProcess?.once("error", (err) => {
+        reject(
+          new Error(
+            `Could not start anvil (${err.message}). Install Foundry: https://getfoundry.sh`
+          )
+        );
+      });
+    });
+    spawnFailure.catch(() => undefined);
 
     const chain = {
       ...foundry,
@@ -229,14 +294,17 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
       transport: http(rpcUrl),
     });
 
-    // Wait for Anvil RPC readiness
+    // Wait for Anvil RPC readiness (fails fast if the binary could not be spawned)
     let ready = false;
     for (let attempt = 0; attempt < 40; attempt += 1) {
       try {
-        await publicClient.getChainId();
+        await Promise.race([publicClient.getChainId(), spawnFailure]);
         ready = true;
         break;
-      } catch {
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith("Could not start anvil")) {
+          throw err;
+        }
         await new Promise((r) => setTimeout(r, 100));
       }
     }

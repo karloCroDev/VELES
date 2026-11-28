@@ -32,6 +32,7 @@ import {
 } from "@/lib/meurc";
 import { getChainMetadata, isSupportedChainId } from "@/lib/web3-config";
 import { getSessionAction } from "@/server/actions/auth";
+import { SIWE_SESSION_CHANGED_EVENT } from "@/components/siwe-auth-panel";
 
 export interface MeurcFaucetCardProps {
   isSiweAuthenticated?: boolean;
@@ -45,12 +46,15 @@ export function canClaimMeurcFaucet(params: {
   chainId?: number | null;
   isSiweAuthenticated: boolean;
   authenticatedAddress?: string | null;
+  /** Whether a MockEURC address is configured for `chainId` (defaults to true). */
+  hasContractAddress?: boolean;
 }): {
   allowed: boolean;
   reason:
     | "ready"
     | "wallet_disconnected"
     | "unsupported_chain"
+    | "contract_not_configured"
     | "siwe_required"
     | "address_mismatch";
 } {
@@ -60,6 +64,7 @@ export function canClaimMeurcFaucet(params: {
     chainId,
     isSiweAuthenticated,
     authenticatedAddress,
+    hasContractAddress = true,
   } = params;
 
   if (!isConnected || !connectedAddress) {
@@ -68,6 +73,10 @@ export function canClaimMeurcFaucet(params: {
 
   if (!isSupportedChainId(chainId)) {
     return { allowed: false, reason: "unsupported_chain" };
+  }
+
+  if (!hasContractAddress) {
+    return { allowed: false, reason: "contract_not_configured" };
   }
 
   if (!isSiweAuthenticated || !authenticatedAddress) {
@@ -89,12 +98,14 @@ export function MeurcFaucetCard({
   const { address, isConnected, status, chainId: accountChainId } = useAccount();
   const fallbackChainId = useChainId();
   const activeChainId = isConnected ? accountChainId : fallbackChainId;
-  const publicClient = usePublicClient();
+  const publicClient = usePublicClient({
+    chainId: isSupportedChainId(activeChainId) ? activeChainId : undefined,
+  });
   const { data: walletClient } = useWalletClient();
 
   const resolvedMeurcAddress = React.useMemo(
-    () => meurcAddressProp ?? getConfiguredMockEurcAddress(),
-    [meurcAddressProp]
+    () => meurcAddressProp ?? getConfiguredMockEurcAddress(activeChainId),
+    [meurcAddressProp, activeChainId]
   );
 
   const [fetchedSessionAddress, setFetchedSessionAddress] = React.useState<
@@ -152,10 +163,10 @@ export function MeurcFaucetCard({
     const handleSessionChange = () => {
       void refreshSiweSession();
     };
-    window.addEventListener("veles:siwe-session-changed", handleSessionChange);
+    window.addEventListener(SIWE_SESSION_CHANGED_EVENT, handleSessionChange);
     return () => {
       window.removeEventListener(
-        "veles:siwe-session-changed",
+        SIWE_SESSION_CHANGED_EVENT,
         handleSessionChange
       );
     };
@@ -172,7 +183,7 @@ export function MeurcFaucetCard({
       : fetchedSessionAuthenticated;
 
   const refreshBalance = React.useCallback(async () => {
-    if (!publicClient || !address || !isConnected) {
+    if (!publicClient || !address || !isConnected || !resolvedMeurcAddress) {
       setBalance(null);
       return;
     }
@@ -197,6 +208,7 @@ export function MeurcFaucetCard({
   }, [refreshBalance, activeChainId]);
 
   const gate = canClaimMeurcFaucet({
+    hasContractAddress: resolvedMeurcAddress !== null,
     isConnected,
     connectedAddress: address ?? null,
     chainId: activeChainId,
@@ -205,12 +217,19 @@ export function MeurcFaucetCard({
   });
 
   const handleClaimFaucet = async () => {
-    if (!gate.allowed || !walletClient || !publicClient || !address) {
+    if (
+      !gate.allowed ||
+      !walletClient ||
+      !publicClient ||
+      !address ||
+      !resolvedMeurcAddress
+    ) {
       return;
     }
 
     setIsClaiming(true);
     setErrorMessage(null);
+    setLastTxHash(null);
 
     try {
       const result = await claimOnChainMeurcFaucet({
@@ -299,7 +318,8 @@ export function MeurcFaucetCard({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-soft pt-3 text-[13px] text-body">
             <span>
-              Contract: <InlineCode>{resolvedMeurcAddress}</InlineCode>
+              Contract:{" "}
+              <InlineCode>{resolvedMeurcAddress ?? "not configured"}</InlineCode>
             </span>
             <span>
               Network: <InlineCode>{networkLabel}</InlineCode>
@@ -313,6 +333,8 @@ export function MeurcFaucetCard({
             <AlertDescription>
               {gate.reason === "wallet_disconnected" &&
                 "Connect your wallet on Anvil (31337) or Sepolia (11155111) and complete Sign-In with Ethereum (SIWE) before claiming mEURC."}
+              {gate.reason === "contract_not_configured" &&
+                "No MockEURC contract address is configured for this network. Set NEXT_PUBLIC_MOCK_EURC_ADDRESS_SEPOLIA (or _ANVIL) or switch networks."}
               {gate.reason === "unsupported_chain" &&
                 "Switch your wallet network to Foundry Anvil (31337) or Ethereum Sepolia (11155111) to interact with the mEURC contract."}
               {gate.reason === "siwe_required" &&

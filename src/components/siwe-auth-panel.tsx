@@ -5,6 +5,7 @@ import { useAccount, useChainId, useSignMessage } from "wagmi";
 import {
   type AuthenticatedSession,
   createSiweNonceAction,
+  getSessionAction,
   logoutAction,
   syncWalletAddressAction,
   verifySiweAction,
@@ -69,6 +70,13 @@ export function SiweAuthPanel({
     [onSessionChange]
   );
 
+  /**
+   * Last wallet address this mount saw connected. With wagmi `ssr: true` the first render reports
+   * "disconnected" before reconnect starts, so a disconnect only counts as a real wallet disconnect
+   * (and invalidates the session) after a connected state was observed.
+   */
+  const lastConnectedAddressRef = React.useRef<string | null>(null);
+
   React.useEffect(() => {
     if (status === "reconnecting" || status === "connecting") {
       return;
@@ -77,11 +85,16 @@ export function SiweAuthPanel({
     let cancelled = false;
     const activeAddress =
       status === "connected" && isConnected && address ? address : null;
+    const wasConnected = lastConnectedAddressRef.current !== null;
+    lastConnectedAddressRef.current = activeAddress;
 
     async function syncSession() {
       setIsSyncing(true);
       try {
-        const res = await syncWalletAddressAction({ activeAddress });
+        const res =
+          activeAddress === null && !wasConnected
+            ? { ...(await getSessionAction()), invalidated: false }
+            : await syncWalletAddressAction({ activeAddress });
         if (cancelled) {
           return;
         }
