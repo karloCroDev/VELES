@@ -1,0 +1,242 @@
+/**
+ * Pure Assessor-side logic (validation, bitmasks, fee split, payout stats).
+ * Kept free of React so it can be unit-tested in Vitest's node environment.
+ */
+import { z } from "zod";
+import { ASSESSOR_CATEGORIES, type Payout } from "./data";
+
+/* ------------------------------------------------------------------ Fees */
+
+/** Platform fee withheld at payout (Figma: "Naknada platforme (10%)"). */
+export const PLATFORM_FEE_PERCENT = 10;
+
+export function splitPayout(grossMeurc: number) {
+  const fee = Math.round((grossMeurc * PLATFORM_FEE_PERCENT) / 100);
+  return { gross: grossMeurc, fee, net: grossMeurc - fee };
+}
+
+/** Croatian display of whole mEURC amounts, e.g. 1200 → "1.200 mEURC". */
+export function formatMeurc(amount: number): string {
+  return `${amount.toLocaleString("hr-HR")} mEURC`;
+}
+
+/* ------------------------------------------------------------------ Category bitmask */
+
+export function categoryBitmask(bits: readonly number[]): number {
+  return bits.reduce((mask, bit) => mask | (1 << bit), 0);
+}
+
+export function bitsFromMask(mask: number): number[] {
+  return ASSESSOR_CATEGORIES.filter((c) => (mask & (1 << c.bit)) !== 0).map((c) => c.bit);
+}
+
+/** "Osobni automobili, teretna vozila (bitmaska 3)" — Figma "Što ide na lanac" row. */
+export function describeCategories(bits: readonly number[]): string {
+  if (bits.length === 0) return "Odabrane kategorije (bitmaska)";
+  const labels = ASSESSOR_CATEGORIES.filter((c) => bits.includes(c.bit)).map((c, i) =>
+    i === 0 ? c.label : c.label.charAt(0).toLowerCase() + c.label.slice(1)
+  );
+  return `${labels.join(", ")} (bitmaska ${categoryBitmask(bits)})`;
+}
+
+/* ------------------------------------------------------------------ Prijava (application) form */
+
+export const ON_CHAIN_NAME_MAX = 31;
+export const LICENCE_MAX_BYTES = 10 * 1024 * 1024;
+export const REPORT_MAX_BYTES = 20 * 1024 * 1024;
+
+export interface UploadedFileMeta {
+  name: string;
+  size: number;
+  type: string;
+}
+
+function isPdf(file: UploadedFileMeta) {
+  return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+}
+
+/** Field keys in on-screen order, used for error counting and the error Callout. */
+export const APPLICATION_FIELD_LABELS = {
+  onChainName: "ime na lancu",
+  email: "e-mail",
+  phone: "telefon",
+  baseAddress: "baznu adresu",
+  categories: "kategorije",
+  licence: "licencu",
+  consent: "pristanak",
+} as const;
+
+export type ApplicationField = keyof typeof APPLICATION_FIELD_LABELS;
+
+export const assessorApplicationSchema = z.object({
+  onChainName: z
+    .string()
+    .trim()
+    .min(1, "Upišite ime koje će biti javno na lancu.")
+    .superRefine((value, ctx) => {
+      if (value.length > ON_CHAIN_NAME_MAX) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Predugo: ${value.length}/${ON_CHAIN_NAME_MAX} znakova. Skratite ime ili koristite inicijale.`,
+        });
+      }
+    }),
+  email: z
+    .string()
+    .trim()
+    .email("E-mail nije potpun. Upišite ga u obliku ime@domena.hr."),
+  phone: z
+    .string()
+    .trim()
+    .refine((v) => v === "" || /^\+?[0-9 ()/-]{6,20}$/.test(v), {
+      message: "Telefon nije ispravan. Upišite ga u obliku +385 91 555 0142.",
+    }),
+  baseAddress: z.string().trim().min(3, "Upišite baznu adresu u obliku Ulica i broj, grad."),
+  categories: z
+    .array(z.number().int().min(0).max(13))
+    .min(1, "Odaberite barem jednu kategoriju za koju imate licencu."),
+  licence: z
+    .custom<UploadedFileMeta | null>()
+    .superRefine((file, ctx) => {
+      if (!file) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Licenca nije učitana. Povucite PDF licence ili odaberite datoteku.",
+        });
+        return;
+      }
+      if (!isPdf(file)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Podržan je samo PDF. Spremite licencu kao PDF i učitajte je ponovno.",
+        });
+        return;
+      }
+      if (file.size > LICENCE_MAX_BYTES) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Datoteka je veća od 10 MB. Smanjite sken i učitajte ga ponovno.",
+        });
+      }
+    }),
+  consent: z.literal(true, {
+    errorMap: () => ({ message: "Potvrdite objavu imena da biste poslali prijavu." }),
+  }),
+});
+
+export type AssessorApplicationValues = z.input<typeof assessorApplicationSchema>;
+export type ApplicationErrors = Partial<Record<ApplicationField, string>>;
+
+export function validateAssessorApplication(values: AssessorApplicationValues): {
+  ok: boolean;
+  errors: ApplicationErrors;
+} {
+  const result = assessorApplicationSchema.safeParse(values);
+  if (result.success) return { ok: true, errors: {} };
+  const errors: ApplicationErrors = {};
+  for (const issue of result.error.issues) {
+    const key = issue.path[0] as ApplicationField;
+    if (!errors[key]) errors[key] = issue.message;
+  }
+  return { ok: false, errors };
+}
+
+const COUNT_WORDS = ["", "Jedno", "Dva", "Tri", "Četiri", "Pet", "Šest", "Sedam"];
+
+function joinHr(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} i ${items[items.length - 1]}`;
+}
+
+/** Figma 55:2816: "Četiri polja treba ispraviti: ime na lancu, e-mail, kategorije i licencu. …" */
+export function applicationErrorSummary(errors: ApplicationErrors): string {
+  const fields = (Object.keys(APPLICATION_FIELD_LABELS) as ApplicationField[]).filter((f) => errors[f]);
+  const n = fields.length;
+  const noun = n === 1 ? "polje" : "polja";
+  const lead = `${COUNT_WORDS[n] ?? n} ${noun} treba ispraviti`;
+  return `${lead}: ${joinHr(fields.map((f) => APPLICATION_FIELD_LABELS[f]))}. Ostali podaci su sačuvani.`;
+}
+
+/** Figma 55:2616: "Ispravite 4 označena polja pa pošaljite ponovno." */
+export function applicationActionHint(errorCount: number): string {
+  const lastTwo = errorCount % 100;
+  const last = errorCount % 10;
+  const phrase =
+    last === 1 && lastTwo !== 11
+      ? "označeno polje"
+      : last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)
+        ? "označena polja"
+        : "označenih polja";
+  return `Ispravite ${errorCount} ${phrase} pa pošaljite ponovno.`;
+}
+
+/* ------------------------------------------------------------------ Assessment Report upload */
+
+/** Returns an actionable Croatian error, or null when the PDF can be submitted. */
+export function validateReportFile(file: UploadedFileMeta | null): string | null {
+  if (!file) return "Učitajte PDF izvještaja prije predaje.";
+  if (!isPdf(file)) return "Podržan je samo PDF. Spremite izvještaj kao PDF i učitajte ga ponovno.";
+  if (file.size > REPORT_MAX_BYTES) return "Datoteka je veća od 20 MB. Smanjite je i učitajte ponovno.";
+  return null;
+}
+
+/** 3.2 MB → "3,2 MB" (Croatian decimal comma). */
+export function formatFileSize(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 0.1) return `${mb.toLocaleString("hr-HR", { maximumFractionDigits: 1 })} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} kB`;
+}
+
+/* ------------------------------------------------------------------ Earnings */
+
+export function payoutStats(payouts: readonly Payout[]) {
+  const paid = payouts.filter((p) => p.status === "paid");
+  const pending = payouts.filter((p) => p.status !== "paid");
+  const paidNet = paid.reduce((sum, p) => sum + splitPayout(p.grossMeurc).net, 0);
+  const paidGross = paid.reduce((sum, p) => sum + p.grossMeurc, 0);
+  const paidFee = paid.reduce((sum, p) => sum + splitPayout(p.grossMeurc).fee, 0);
+  const pendingNet = pending.reduce((sum, p) => sum + splitPayout(p.grossMeurc).net, 0);
+  return {
+    paidCount: paid.length,
+    paidNet,
+    paidGross,
+    paidFee,
+    pendingCount: pending.length,
+    pendingNet,
+    averageNet: paid.length ? Math.round(paidNet / paid.length) : 0,
+  };
+}
+
+export type PayoutFilter = "all" | "pending" | "paid";
+
+export function filterPayouts(payouts: readonly Payout[], filter: PayoutFilter, query: string): Payout[] {
+  const q = query.trim().toLowerCase();
+  return payouts.filter((p) => {
+    if (filter === "pending" && p.status === "paid") return false;
+    if (filter === "paid" && p.status !== "paid") return false;
+    if (!q) return true;
+    return `${p.title} ${p.location} #${p.jobId} posao ${p.jobId}`.toLowerCase().includes(q);
+  });
+}
+
+export function payoutsToCsv(payouts: readonly Payout[]): string {
+  const header = "Posao;Kategorija;Lokacija;Izvještaj predan;Bruto (mEURC);Naknada (mEURC);Neto (mEURC);Status;Transakcija";
+  const statusLabel: Record<Payout["status"], string> = {
+    ready: "Spremno za isplatu",
+    awaiting: "Čeka potvrdu",
+    paid: "Isplaćeno",
+  };
+  const rows = payouts.map((p) => {
+    const { gross, fee, net } = splitPayout(p.grossMeurc);
+    return [`#${p.jobId}`, p.title, p.location, p.reportSubmittedOn, gross, -fee, net, statusLabel[p.status], p.txHash ?? ""].join(";");
+  });
+  return [header, ...rows].join("\n");
+}
+
+/* ------------------------------------------------------------------ Offers */
+
+/** 42 → "0:42" (Figma "ističe za 0:42"). */
+export function formatCountdown(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
