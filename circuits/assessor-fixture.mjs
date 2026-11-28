@@ -13,7 +13,7 @@ import { signAssessorCredential } from "@/server/issuer-eddsa";
 const ISSUER_KEY = "33".repeat(32);
 const WALLET = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"; // Anvil account #3
 const NAME = "Ivan Horvat";
-const CATEGORIES = 0b1001; // bit indices 0 and 3
+const CATEGORIES = 0b10_0000_1001; // bit indices 0, 3 and 9 (covers bits above one byte)
 const NOW = 1_800_000_000;
 const EXPIRY = NOW + 365 * 24 * 3600;
 const SECRET = "424242";
