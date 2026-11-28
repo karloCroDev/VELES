@@ -3,8 +3,13 @@ import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
+/**
+ * Disabled per Figma "Button" (7:75): prefer `aria-disabled` (stays focusable, pair with a tooltip
+ * or helper reason) over `disabled`; both render the same muted style. Handlers must still
+ * ignore clicks while `aria-disabled`.
+ */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)] disabled:pointer-events-none disabled:bg-surface-soft disabled:text-ash [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)] disabled:pointer-events-none disabled:bg-surface-soft disabled:text-ash aria-disabled:cursor-not-allowed aria-disabled:border-transparent aria-disabled:bg-surface-soft aria-disabled:text-ash aria-disabled:active:bg-surface-soft [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer",
   {
     variants: {
       variant: {

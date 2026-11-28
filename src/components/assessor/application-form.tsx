@@ -269,7 +269,7 @@ export function AssessorApplicationForm() {
             ) : (
               <Button
                 variant="secondary"
-                className="w-full cursor-not-allowed border-hairline-soft text-ash active:bg-surface-soft"
+                className="w-full"
                 aria-disabled="true"
                 title="Tajna još ne postoji — nastaje kad pošaljete prijavu."
                 onClick={(e) => e.preventDefault()}

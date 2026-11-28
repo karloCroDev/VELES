@@ -90,7 +90,6 @@ export function SettingsView() {
               aria-disabled={saveDisabled || undefined}
               aria-describedby={saveDisabled ? reasonId : undefined}
               title={saveDisabled ? (disabledReason ?? undefined) : undefined}
-              className={saveDisabled ? "cursor-not-allowed bg-surface-soft text-ash active:bg-surface-soft" : undefined}
             >
               {pending ? "Spremanje…" : "Spremi promjene"}
             </Button>
