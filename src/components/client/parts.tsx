@@ -4,7 +4,7 @@
  * Search Input, Certificate Card and form field shell. All styling uses design tokens.
  */
 import * as React from "react";
-import { MaterialIcon } from "@/components/ui";
+import { MaterialIcon, SearchInput } from "@/components/ui";
 import { CategoryTile, StatusBadge, type StatusTone } from "@/components/domain";
 import { cn } from "@/lib/utils";
 import {
@@ -183,32 +183,14 @@ export function SearchField({
   className?: string;
 }) {
   return (
-    <label
-      className={cn(
-        "flex h-9 w-full items-center gap-2 rounded-md border border-hairline bg-surface-card px-3 focus-within:border-2 focus-within:border-accent-blue focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)] lg:w-[280px]",
-        className
-      )}
-    >
-      <MaterialIcon name="search" size="sm" className="text-mute" />
-      <span className="sr-only">{label}</span>
-      <input
-        type="search"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="min-w-0 flex-1 bg-transparent type-body-md text-ink placeholder:text-mute focus:outline-none"
-      />
-      {value ? (
-        <button
-          type="button"
-          onClick={() => onChange("")}
-          aria-label="Očisti pretragu"
-          className="flex size-5 cursor-pointer items-center justify-center rounded-sm text-mute hover:text-ink"
-        >
-          <MaterialIcon name="close" size="sm" />
-        </button>
-      ) : null}
-    </label>
+    <SearchInput
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onClear={() => onChange("")}
+      placeholder={placeholder}
+      wrapperClassName={cn("lg:w-[280px]", className)}
+    />
   );
 }
 
@@ -331,7 +313,7 @@ export function TrailingIcon({ name, error }: { name?: string; error?: boolean }
     <MaterialIcon
       name={icon}
       size="sm"
-      className={cn("pointer-events-none absolute right-3 top-1/2 -translate-y-1/2", error ? "text-accent-red" : "text-ink")}
+      className={cn("pointer-events-none absolute right-3 top-1/2 -translate-y-1/2", error ? "text-mute" : "text-ink")}
     />
   );
 }

@@ -5,8 +5,10 @@
  */
 import * as React from "react";
 import {
+  Field,
+  fieldHelperId,
   Input,
-  Label,
+  SearchInput,
   MaterialIcon,
   Table,
   TableBody,
@@ -36,26 +38,20 @@ export function AdminSearch({
   className?: string;
 }) {
   return (
-    <div className={cn("relative flex w-full items-center sm:w-[280px]", className)}>
-      <MaterialIcon name="search" size="sm" className="pointer-events-none absolute left-3 text-mute" />
-      <Input
-        type="search"
-        aria-label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className="pl-9"
-      />
-    </div>
+    <SearchInput
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onClear={() => onChange("")}
+      placeholder={placeholder}
+      wrapperClassName={cn("sm:w-[280px]", className)}
+    />
   );
 }
 
 /* ------------------------------------------------------------------ Text field */
 
-/**
- * Figma "Text Input" (8:33) with label + helper. Error state: 2px accent/red border, `error` icon
- * and red helper text (never colour alone).
- */
+/** Labelled text input with helper/error text (shared `Field` + `Input` error state). */
 export function AdminField({
   id,
   label,
@@ -71,54 +67,26 @@ export function AdminField({
   error?: string | null;
   inputClassName?: string;
 }) {
-  const helperId = `${id}-helper`;
-  const hasHelper = Boolean(error || helper);
   return (
-    <div className={cn("flex w-full flex-col gap-1", className)}>
-      <Label htmlFor={id} className="type-body-xs text-ink">
-        {label}
-      </Label>
+    <Field id={id} label={label} helper={helper} error={error ?? undefined} className={className}>
       <FieldInput
         id={id}
         error={error}
-        aria-describedby={hasHelper ? helperId : undefined}
+        aria-describedby={error || helper ? fieldHelperId(id) : undefined}
         className={inputClassName}
         {...inputProps}
       />
-      {hasHelper ? (
-        <p id={helperId} className={cn("type-caption-sm", error ? "text-accent-red" : "text-mute")}>
-          {error ?? helper}
-        </p>
-      ) : null}
-    </div>
+    </Field>
   );
 }
 
-/** Bare 36px input with the Figma error treatment (used inline in setting rows). */
+/** Text input with the Figma error state (2px accent-red border + `error` icon). */
 export function FieldInput({
   error,
   className,
   ...props
 }: React.ComponentProps<"input"> & { error?: string | null }) {
-  return (
-    <div className={cn("relative w-full", className)}>
-      <Input
-        aria-invalid={error ? true : undefined}
-        className={cn(
-          error &&
-            "border-2 border-accent-red pr-9 focus-visible:border-accent-red"
-        )}
-        {...props}
-      />
-      {error ? (
-        <MaterialIcon
-          name="error"
-          size="sm"
-          className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink"
-        />
-      ) : null}
-    </div>
-  );
+  return <Input invalid={Boolean(error)} wrapperClassName={className} className={error ? undefined : className} {...props} />;
 }
 
 /* ------------------------------------------------------------------ Table */

@@ -6,7 +6,7 @@
  * error state (8:33), Checkbox row (9:115) and the 36px Search Input (8:68).
  */
 import * as React from "react";
-import { Checkbox, Input, Label, MaterialIcon } from "@/components/ui";
+import { Checkbox, Field, fieldHelperId, Input, MaterialIcon, SearchInput } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { SEPOLIA_TX_URL } from "./data";
 
@@ -218,10 +218,7 @@ export function Dropzone({
 
 /* ------------------------------------------------------------------ Text field */
 
-/**
- * Figma "Text Input" (8:33) with label + helper. Error: 2px accent-red border, `error` icon
- * (never colour alone) and red, actionable helper text.
- */
+/** Figma "Text Input" (8:33) with label + helper, built on the shared `Field` + `Input`. */
 export function TextField({
   id,
   label,
@@ -237,42 +234,17 @@ export function TextField({
   error?: string;
   trailingIcon?: string;
 }) {
-  const helperId = `${id}-helper`;
-  const icon = error ? "error" : trailingIcon;
   return (
-    <div className={cn("flex min-w-0 flex-1 flex-col gap-1", className)}>
-      <Label htmlFor={id} className="font-medium">
-        {label}
-      </Label>
-      <div className="relative w-full">
-        <Input
-          id={id}
-          aria-invalid={Boolean(error) || undefined}
-          aria-describedby={helper || error ? helperId : undefined}
-          className={cn(
-            icon && "pr-9",
-            error && "border-2 border-accent-red focus-visible:border-accent-red",
-            inputProps.readOnly && "focus-visible:border focus-visible:border-hairline"
-          )}
-          {...inputProps}
-        />
-        {icon ? (
-          <MaterialIcon
-            name={icon}
-            size="sm"
-            className={cn(
-              "pointer-events-none absolute right-3 top-1/2 -translate-y-1/2",
-              error ? "text-accent-red" : "text-mute"
-            )}
-          />
-        ) : null}
-      </div>
-      {error || helper ? (
-        <p id={helperId} className={cn("type-caption-sm", error ? "text-accent-red" : "text-mute")}>
-          {error ?? helper}
-        </p>
-      ) : null}
-    </div>
+    <Field id={id} label={label} helper={helper} error={error} className={cn("flex-1", className)}>
+      <Input
+        id={id}
+        invalid={Boolean(error)}
+        trailingIcon={trailingIcon}
+        aria-describedby={helper || error ? fieldHelperId(id) : undefined}
+        className={cn(inputProps.readOnly && "focus-visible:border focus-visible:border-hairline")}
+        {...inputProps}
+      />
+    </Field>
   );
 }
 
@@ -357,27 +329,14 @@ export function SearchField({
   className?: string;
 }) {
   return (
-    <div className={cn("relative flex w-full items-center lg:w-[280px]", className)}>
-      <MaterialIcon name="search" size="sm" className="pointer-events-none absolute left-3 text-mute" />
-      <Input
-        type="search"
-        aria-label={label}
-        value={value}
-        placeholder={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-        className="pl-9 pr-9 [&::-webkit-search-cancel-button]:hidden"
-      />
-      {value ? (
-        <button
-          type="button"
-          aria-label="Očisti pretragu"
-          onClick={() => onChange("")}
-          className="absolute right-2 flex size-6 cursor-pointer items-center justify-center rounded-sm text-mute"
-        >
-          <MaterialIcon name="close" size="sm" />
-        </button>
-      ) : null}
-    </div>
+    <SearchInput
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onClear={() => onChange("")}
+      placeholder={placeholder}
+      wrapperClassName={cn("lg:w-[280px]", className)}
+    />
   );
 }
 
