@@ -229,7 +229,7 @@ function RevokeCredentialDialog({
   return (
     <Dialog open={assessor !== null} onOpenChange={(open) => !pending && onOpenChange(open)}>
       {assessor ? (
-        <DialogContent className="max-w-[calc(100vw-32px)] gap-4 rounded-lg sm:max-w-[520px]">
+        <DialogContent hideClose className="max-w-[calc(100vw-32px)] gap-4 rounded-lg sm:max-w-[520px]">
           <form onSubmit={confirm} className="flex flex-col gap-4" noValidate>
             <DialogHeader className="gap-1 space-y-0 pr-6">
               <DialogTitle className="type-heading-md">

@@ -282,13 +282,9 @@ export function CheckboxRow({
           checked={checked}
           onCheckedChange={readOnly ? undefined : (v) => onCheckedChange?.(v === true)}
           aria-readonly={readOnly || undefined}
-          aria-invalid={error || undefined}
+          invalid={Boolean(error)}
           aria-describedby={description ? descId : undefined}
-          className={cn(
-            "size-5 border-[1.5px] border-mute",
-            error && !checked && "border-2 border-accent-red",
-            readOnly && "cursor-default"
-          )}
+          className={cn(readOnly && "cursor-default")}
         />
       </span>
       <div className="flex min-w-0 flex-col gap-0.5">

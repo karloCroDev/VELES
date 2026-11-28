@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as AccordionPrimitive from "@radix-ui/react-accordion";
-import { ChevronDown } from "lucide-react";
+import { MaterialIcon } from "./material-icon";
 import { cn } from "@/lib/utils";
 
 const Accordion = AccordionPrimitive.Root;
@@ -27,13 +27,13 @@ const AccordionTrigger = React.forwardRef<
     <AccordionPrimitive.Trigger
       ref={ref}
       className={cn(
-        "flex flex-1 items-center justify-between py-3.5 text-left font-sans text-[16px] font-semibold leading-[1.5] text-ink transition-all [&[data-state=open]>svg]:rotate-180 cursor-pointer",
+        "flex flex-1 items-center justify-between py-3.5 text-left font-sans text-[16px] font-semibold leading-[1.5] text-ink transition-all [&[data-state=open]>.material-symbols-outlined]:rotate-180 cursor-pointer",
         className
       )}
       {...props}
     >
       {children}
-      <ChevronDown className="size-4 shrink-0 text-mute transition-transform duration-200" />
+      <MaterialIcon name="keyboard_arrow_down" size="sm" className="text-mute transition-transform duration-200" />
     </AccordionPrimitive.Trigger>
   </AccordionPrimitive.Header>
 ));
