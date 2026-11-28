@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { MaterialIcon } from "@/components/ui";
 import { SectionCard, StatusBadge } from "@/components/domain";
 import { PageContent, TopBar } from "@/components/shell";
-import { CopyJobLinkButton, ReportDecision } from "@/components/client/job-detail-actions";
+import { CancelJobButton, CopyJobLinkButton, ReportDecision } from "@/components/client/job-detail-actions";
 import { CLIENT_JOBS, formatMeurc, getClientJob, splitEscrow, type ClientJob } from "@/components/client/data";
 import { DetailRow, Divider, PhotoThumb, Stepper, TxLink } from "@/components/client/parts";
 
@@ -141,6 +141,9 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
             ) : (
               <SectionCard title="Procjenitelj" description="Kontakt postaje vidljiv kad procjenitelj prihvati posao.">
                 <p className="type-body-xs text-mute">Matcher još traži procjenitelja u blizini.</p>
+                {job.status === "Otvoren" ? (
+                  <CancelJobButton jobId={job.id} escrowLabel={formatMeurc(job.escrowMeurc)} />
+                ) : null}
               </SectionCard>
             )}
 

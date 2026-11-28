@@ -11,8 +11,11 @@ import {
   DialogTitle,
   MaterialIcon,
 } from "@/components/ui";
+import { usePublicClient, useWalletClient } from "wagmi";
 import { Callout } from "@/components/domain";
+import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
 import { cn } from "@/lib/utils";
+import { syncJobStatusAction } from "@/server/actions/jobs";
 import { fieldControlClass } from "./parts";
 
 /** Top Bar secondary action: copies the Job URL. Tertiary-styled on mobile per Figma 61:3021. */
@@ -158,5 +161,63 @@ export function ReportDecision({
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** Open Job only: `JobMarket.cancelJob` refunds the full escrow, then the status is synced to PostgreSQL. */
+export function CancelJobButton({ jobId, escrowLabel }: { jobId: string; escrowLabel: string }) {
+  const publicClient = usePublicClient();
+  const { data: walletClient } = useWalletClient();
+  const [state, setState] = React.useState<"idle" | "pending" | "cancelled">("idle");
+  const [error, setError] = React.useState<string | null>(null);
+
+  const cancel = async () => {
+    if (state === "pending") return;
+    const jobMarket = getConfiguredJobMarketAddress();
+    if (!walletClient || !publicClient || !jobMarket || !/^\d+$/.test(jobId)) {
+      setError("Spojite novčanik na podržanu mrežu.");
+      return;
+    }
+    setState("pending");
+    setError(null);
+    try {
+      const hash = await walletClient.writeContract({
+        address: jobMarket,
+        abi: jobMarketAbi,
+        functionName: "cancelJob",
+        args: [BigInt(jobId)],
+        account: walletClient.account,
+        chain: walletClient.chain,
+      });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error("Transakcija cancelJob nije uspjela.");
+      await syncJobStatusAction(Number(jobId));
+      setState("cancelled");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setState("idle");
+    }
+  };
+
+  if (state === "cancelled") {
+    return (
+      <Callout tone="success" title="Posao je otkazan">
+        {escrowLabel} vraćeno vam je u cijelosti, bez naknade.
+      </Callout>
+    );
+  }
+
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <Button type="button" variant="secondary" onClick={cancel} aria-disabled={state === "pending" || undefined}>
+        {state === "pending" ? "Otkazujem…" : `Otkaži posao i vrati ${escrowLabel}`}
+      </Button>
+      {error ? (
+        <p role="alert" className="flex items-start gap-1 type-caption-sm text-accent-red">
+          <MaterialIcon name="error" size="sm" className="mt-0.5" />
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }

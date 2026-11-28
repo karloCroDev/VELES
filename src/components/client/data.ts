@@ -4,6 +4,7 @@
  * TODO(backend): replace these fixtures with Prisma/on-chain reads once the Job,
  * Credential and Assessment Report APIs exist. Shapes follow GLOSSARY.md naming.
  */
+import type { OwnershipCredentialData } from "@/lib/ownership-credential";
 
 export type JobStatus =
   | "Otvoren"
@@ -90,6 +91,8 @@ export interface OwnershipCredential {
   selectLabel: string;
   /** Assessment price in mEURC for this asset category. */
   assessmentPriceMeurc: number;
+  /** Registry-signed Credential; present only for real (non-demo) Credentials, required to post a Job. */
+  data?: OwnershipCredentialData;
 }
 
 export type AssessmentReportStatus = "Na čekanju" | "Završen" | "U sporu";
@@ -397,9 +400,6 @@ export function splitEscrow(escrowMeurc: number): { assessor: number; fee: numbe
 export function formatMeurc(amount: number): string {
   return `${new Intl.NumberFormat("hr-HR", { maximumFractionDigits: 2 }).format(amount)} mEURC`;
 }
-
-/** Demo wallet balance. TODO(on-chain): read mEURC balanceOf for the connected Client. */
-export const DEMO_WALLET_BALANCE_MEURC = 1240;
 
 export function shortHash(hash: string): string {
   return hash.length > 12 ? `${hash.slice(0, 6)}…${hash.slice(-4)}` : hash;

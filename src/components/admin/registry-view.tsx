@@ -4,13 +4,9 @@ import * as React from "react";
 import { Callout, CategoryTile, PageHeader, SectionCard, StatusBadge } from "@/components/domain";
 import { PageContent, TopBar } from "@/components/shell";
 import { Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
-import {
-  OWNERSHIP_CREDENTIALS,
-  OWNERSHIP_STATUS_LABEL,
-  REGISTRY_CATEGORIES,
-  REGISTRY_PUBLIC_KEY,
-  type OwnershipCredential,
-} from "./data";
+import { getRegistryOverviewAction, issueOwnershipCredentialAction } from "@/server/actions/registry";
+import type { IssuedOwnershipCredential } from "@/server/registry";
+import { OWNERSHIP_STATUS_LABEL, REGISTRY_CATEGORIES, type OwnershipCredential } from "./data";
 import {
   CRITERION_META,
   describeCriteria,
@@ -22,7 +18,7 @@ import {
   validateTreasuryAddress,
   type CriterionKind,
 } from "./logic";
-import { ActionStatus, AdminCell, AdminField, AdminRow, AdminTable, simulateTransaction } from "./ui";
+import { ActionStatus, AdminCell, AdminField, AdminRow, AdminTable } from "./ui";
 
 const COLUMNS = [
   { key: "owner", label: "Vlasnik" },
@@ -50,18 +46,49 @@ const INITIAL_FORM: FormState = {
   validUntil: "31. 12. 2026.",
 };
 
+function toRow({ id, criteria, credential, claimedAt }: IssuedOwnershipCredential): OwnershipCredential {
+  return {
+    id,
+    owner: credential.owner,
+    categoryBit: credential.category,
+    criteria,
+    validUntil: formatHrDate(new Date(credential.expiry * 1000)),
+    status: claimedAt ? "claimed" : "awaiting",
+  };
+}
+
 function categoryLabel(bit: number) {
   const c = REGISTRY_CATEGORIES.find((x) => x.bit === bit);
   return c ? (c.code ? `${c.label} (${c.code})` : c.label) : "";
 }
 
 export function RegistryView() {
-  const [issued, setIssued] = React.useState<OwnershipCredential[]>(OWNERSHIP_CREDENTIALS);
+  const [issued, setIssued] = React.useState<OwnershipCredential[]>([]);
+  const [registryKey, setRegistryKey] = React.useState<{ ax: string; ay: string } | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const [form, setForm] = React.useState<FormState>(INITIAL_FORM);
   const [submitted, setSubmitted] = React.useState(false);
   const [touched, setTouched] = React.useState<Record<string, boolean>>({});
-  const [state, setState] = React.useState<"idle" | "pending" | "success">("idle");
+  const [state, setState] = React.useState<"idle" | "pending" | "success" | "error">("idle");
+  const [issueError, setIssueError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
+
+  React.useEffect(() => {
+    void getRegistryOverviewAction().then((result) => {
+      if (!result.ok) {
+        setLoadError(
+          result.status === 401
+            ? "Prijavite se novčanikom (SIWE) kao super admin."
+            : result.status === 403
+              ? "Ova adresa nema ulogu SUPER_ADMIN na ugovoru JobMarket."
+              : result.error
+        );
+        return;
+      }
+      setIssued(result.credentials.map(toRow));
+      setRegistryKey(result.registryKey);
+    });
+  }, []);
 
   const category = REGISTRY_CATEGORIES.find((c) => c.bit === form.categoryBit) ?? REGISTRY_CATEGORIES[0];
   const owner = validateTreasuryAddress(form.owner);
@@ -79,23 +106,26 @@ export function RegistryView() {
     setSubmitted(true);
     if (!valid || pending || !owner.ok || !validUntil.ok) return;
     setState("pending");
-    // TODO: on-chain/ZK — hash the identifier with Poseidon in the browser (circomlibjs), then a Server Action
-    // signs the ownership Credential with REGISTRY_EDDSA_PRIVATE_KEY and stores only the hash in PostgreSQL.
-    await simulateTransaction();
+    setIssueError(null);
     const values = Object.fromEntries(
       criteria.map((c) => [c.kind, c.result.ok ? c.result.value : 0])
     ) as Partial<Record<CriterionKind, number>>;
-    setIssued((prev) => [
-      {
-        id: `oc-${Date.now()}`,
-        owner: owner.value,
-        categoryBit: category.bit,
-        criteria: describeCriteria(category, values),
-        validUntil: formatHrDate(validUntil.value),
-        status: "awaiting",
-      },
-      ...prev,
-    ]);
+    // The identifier is hashed with Poseidon in the browser; only the hash reaches the server.
+    const { hashAssetIdentifier } = await import("@/lib/ownership-credential");
+    const result = await issueOwnershipCredentialAction({
+      owner: owner.value,
+      category: category.bit,
+      vinHash: await hashAssetIdentifier(assetId.ok ? assetId.value : ""),
+      criteria: describeCriteria(category, values),
+      // Valid through the end of the chosen day (UTC).
+      expiry: Math.floor(validUntil.value.getTime() / 1000) + 86_399,
+    });
+    if (!result.ok) {
+      setIssueError(result.error);
+      setState("error");
+      return;
+    }
+    setIssued((prev) => [toRow(result.credential), ...prev]);
     setForm(INITIAL_FORM);
     setTouched({});
     setSubmitted(false);
@@ -103,8 +133,9 @@ export function RegistryView() {
   };
 
   const copyKey = async () => {
+    if (!registryKey) return;
     try {
-      await navigator.clipboard.writeText(`registryAx ${REGISTRY_PUBLIC_KEY.ax}\nregistryAy ${REGISTRY_PUBLIC_KEY.ay}`);
+      await navigator.clipboard.writeText(`registryAx ${registryKey.ax}\nregistryAy ${registryKey.ay}`);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -225,6 +256,8 @@ export function RegistryView() {
                   <ActionStatus state="pending">Registar potpisuje certifikat EdDSA ključem…</ActionStatus>
                 ) : state === "success" ? (
                   <ActionStatus state="success">Certifikat je izdan i čeka da ga klijent preuzme.</ActionStatus>
+                ) : state === "error" ? (
+                  <ActionStatus state="error">Izdavanje nije uspjelo: {issueError}</ActionStatus>
                 ) : submitted && !valid ? (
                   <ActionStatus state="error">Ispravite označena polja.</ActionStatus>
                 ) : null}
@@ -235,10 +268,10 @@ export function RegistryView() {
               {(["ax", "ay"] as const).map((k) => (
                 <code
                   key={k}
-                  title={REGISTRY_PUBLIC_KEY[k]}
+                  title={registryKey?.[k]}
                   className="block w-full truncate rounded-sm bg-surface-soft px-3 py-2 type-code-xs text-ink"
                 >
-                  registry{k === "ax" ? "Ax" : "Ay"} {shortAddress(REGISTRY_PUBLIC_KEY[k])}
+                  registry{k === "ax" ? "Ax" : "Ay"} {registryKey ? shortAddress(registryKey[k]) : "—"}
                 </code>
               ))}
             </SectionCard>
@@ -246,6 +279,7 @@ export function RegistryView() {
 
           <div className="flex min-w-0 flex-1 flex-col gap-4">
             <h2 className="type-body-sm-strong text-ink">Izdani certifikati</h2>
+            {loadError ? <ActionStatus state="error">{loadError}</ActionStatus> : null}
             <AdminTable columns={COLUMNS} minWidth={620} caption="Izdani certifikati vlasništva">
               {issued.map((c) => {
                 const cat = REGISTRY_CATEGORIES.find((x) => x.bit === c.categoryBit);

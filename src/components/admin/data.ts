@@ -444,10 +444,4 @@ export const OWNERSHIP_STATUS_LABEL: Record<OwnershipCredentialStatus, string> =
   awaiting: "Čeka preuzimanje",
 };
 
-/** Registry EdDSA (BabyJubJub) public key, shortened as in Figma. */
-export const REGISTRY_PUBLIC_KEY = {
-  ax: "0x0b7e5c1d9a3f7e2b4c6d8e0f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d3e5f41c2",
-  ay: "0x22d9a1c3e5f7b9d1a3c5e7f9b1d3a5c7e9f1b3d5a7c9e1f3b5d7a9c1e3f5f08a",
-};
-
 export const SEPOLIA_TX_URL = "https://sepolia.etherscan.io/tx/";

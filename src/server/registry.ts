@@ -17,6 +17,7 @@ export class SuperAdminRequiredError extends Error {
 
 export interface IssuedOwnershipCredential {
   id: string;
+  criteria: string;
   credential: OwnershipCredentialData;
   claimedAt: string | null;
   createdAt: string;
@@ -35,6 +36,7 @@ const issueSchema = z.object({
     .string()
     .regex(/^\d{1,78}$/)
     .refine((v) => BigInt(v) < SNARK_SCALAR_FIELD, "vinHash must be a field element"),
+  criteria: z.string().trim().max(80).default(""),
   expiry: z
     .number()
     .int()
@@ -52,12 +54,14 @@ export async function requireSuperAdmin(token: string | null | undefined): Promi
 
 function toIssued(row: {
   id: string;
+  criteria: string;
   data: unknown;
   claimedAt: Date | null;
   createdAt: Date;
 }): IssuedOwnershipCredential {
   return {
     id: row.id,
+    criteria: row.criteria,
     credential: row.data as OwnershipCredentialData,
     claimedAt: row.claimedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -70,13 +74,14 @@ export async function issueOwnershipCredential(
   input: z.input<typeof issueSchema>
 ): Promise<IssuedOwnershipCredential> {
   await requireSuperAdmin(token);
-  const fields = issueSchema.parse(input);
+  const { criteria, ...fields } = issueSchema.parse(input);
   const credential = await signOwnershipCredential(fields);
   const row = await prisma.ownershipCredential.create({
     data: {
       ownerAddress: credential.owner,
       category: credential.category,
       expiresAt: new Date(credential.expiry * 1000),
+      criteria,
       data: { ...credential },
     },
   });
