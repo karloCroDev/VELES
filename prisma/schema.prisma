@@ -33,8 +33,34 @@ model Job {
   txHash          String   @unique
   status          String   @default("OPEN")
   reportHash      String?
+  category        Int
+  /// Escrowed mEURC base units (uint256 as decimal string).
+  price           String
+  descriptionCid  String
+  /// Public damage summary, mirrored from the `JobPosted` event.
+  publicSummary   String   @default("")
+  /// AES-256-GCM key (base64) for the encrypted description and photos. Released only per ticket #5 rules.
+  descriptionKey  String
+  /// Vehicle location as entered by the Client. Never written on chain.
+  location        String
   latitude        Float?
   longitude       Float?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+/// Registry-signed ownership Credential. Holds only the Poseidon vinHash, never the VIN itself.
+model OwnershipCredential {
+  id            String    @id @default(cuid())
+  clientAddress String
+  category      Int
+  expiresAt     DateTime
+  /// Display-only Registry record (e.g. "M1 · 85 kW"); not part of the signed message.
+  criteria      String    @default("")
+  /// Signed `OwnershipCredentialData` JSON (see src/lib/ownership-credential.ts).
+  data          Json
+  claimedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([clientAddress])
 }

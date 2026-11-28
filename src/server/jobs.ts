@@ -1,0 +1,137 @@
+import { formatUnits, isAddressEqual, isHash, parseEventLogs } from "viem";
+import { z } from "zod";
+import type { Job } from "@prisma/client";
+import { formatHrDate } from "@/components/admin/logic";
+import { formatMeurc, type ClientJob, type JobStatus as ClientJobStatus } from "@/components/client/data";
+import { ASSET_CATEGORIES } from "@/components/domain";
+import { JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import { MEURC_DECIMALS } from "@/lib/meurc";
+import { geocode } from "@/server/adapters/nominatim";
+import { getJobMarketAddress, getPublicClient } from "@/server/chain";
+import { prisma } from "@/server/db";
+import { requireAuthSession } from "@/server/siwe-session";
+
+/** Encrypted description + photos (10 × 10 MB JPG/PNG, base64-inflated) must fit. */
+export const MAX_ENCRYPTED_UPLOAD_BYTES = 150 * 1024 * 1024;
+
+export const recordSchema = z.object({
+  txHash: z.string().refine((v) => isHash(v), "Invalid transaction hash") as z.ZodType<`0x${string}`>,
+  location: z.string().trim().min(3).max(200),
+  // Raw AES-256 key: 32 bytes = 44 base64 characters.
+  descriptionKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid AES-256 key"),
+});
+
+/**
+ * Verifies a `postJob` receipt on chain and stores the off-chain Job data (location, AES key)
+ * bound to the on-chain jobId. Only the Job's Client may record it; repeat calls keep the first key.
+ */
+export async function recordPostedJob(
+  token: string | null | undefined,
+  input: z.input<typeof recordSchema>
+): Promise<{ onChainJobId: number; status: string; price: string }> {
+  const session = await requireAuthSession(token);
+  const { txHash, location, descriptionKey } = recordSchema.parse(input);
+  const jobMarket = getJobMarketAddress();
+
+  const receipt = await getPublicClient().getTransactionReceipt({ hash: txHash });
+  if (receipt.status !== "success") {
+    throw new Error("postJob transaction reverted");
+  }
+  const [posted] = parseEventLogs({
+    abi: jobMarketAbi,
+    eventName: "JobPosted",
+    logs: receipt.logs.filter((log) => isAddressEqual(log.address, jobMarket)),
+  });
+  if (!posted) {
+    throw new Error("Transaction did not emit JobPosted from JobMarket");
+  }
+  if (!isAddressEqual(posted.args.client, session.address)) {
+    throw new Error("Only the Job's Client can record it");
+  }
+
+  // A geocoding outage must not lose the key; the stored location can be geocoded again later.
+  const point = await geocode(location).catch(() => null);
+  const onChainJobId = Number(posted.args.jobId);
+  const job = await prisma.job.upsert({
+    where: { onChainJobId },
+    update: {},
+    create: {
+      onChainJobId,
+      clientAddress: session.address,
+      txHash,
+      category: posted.args.category,
+      price: posted.args.price.toString(),
+      descriptionCid: posted.args.descriptionCid,
+      publicSummary: posted.args.publicSummary,
+      descriptionKey,
+      location,
+      latitude: point?.lat ?? null,
+      longitude: point?.lon ?? null,
+    },
+  });
+  return { onChainJobId, status: job.status, price: job.price };
+}
+
+/** Mirrors the on-chain Job status into PostgreSQL (e.g. after `cancelJob`). */
+export async function syncJobStatus(token: string | null | undefined, onChainJobId: number): Promise<JobStatus> {
+  await requireAuthSession(token);
+  const job = await getPublicClient().readContract({
+    address: getJobMarketAddress(),
+    abi: jobMarketAbi,
+    functionName: "getJob",
+    args: [BigInt(onChainJobId)],
+  });
+  const status = JOB_STATUSES[job.status];
+  await prisma.job.updateMany({ where: { onChainJobId }, data: { status } });
+  return status;
+}
+
+const CLIENT_JOB_STATUS: Record<JobStatus, ClientJobStatus> = {
+  OPEN: "Otvoren",
+  ASSIGNED: "Dodijeljen",
+  REPORT_SUBMITTED: "Izvještaj predan",
+  COMPLETED: "Završen",
+  CANCELLED: "Otkazan",
+  EXPIRED: "Istekao",
+  DISPUTED: "U sporu",
+};
+
+function toClientJob(job: Job): ClientJob {
+  const category = ASSET_CATEGORIES[job.category];
+  const escrowMeurc = Number(formatUnits(BigInt(job.price), MEURC_DECIMALS));
+  return {
+    id: String(job.onChainJobId),
+    categoryLabel: category.label,
+    icon: category.icon,
+    city: job.location,
+    status: CLIENT_JOB_STATUS[job.status as JobStatus],
+    publicSummary: job.publicSummary,
+    detailedDescription: "Detaljan opis i slike šifrirani su na IPFS-u i vidljivi samo dodijeljenom procjenitelju.",
+    cardSummary: job.publicSummary,
+    cardMeta: formatMeurc(escrowMeurc),
+    cardAction: "Prati posao",
+    escrowMeurc,
+    postedAt: formatHrDate(job.createdAt),
+    location: job.location,
+    photoCount: 0,
+    timeline: [
+      { title: "Objavljeno", description: `${formatMeurc(escrowMeurc)} zaključano u escrowu`, state: "done" },
+    ],
+    transactions: [{ method: "postJob", txHash: job.txHash as `0x${string}` }],
+  };
+}
+
+/** The session Client's own Jobs, newest first. */
+export async function listClientJobs(token: string | null | undefined): Promise<ClientJob[]> {
+  const { address } = await requireAuthSession(token);
+  const jobs = await prisma.job.findMany({ where: { clientAddress: address }, orderBy: { createdAt: "desc" } });
+  return jobs.map(toClientJob);
+}
+
+/** One of the session Client's Jobs by on-chain jobId, or `null` (unknown id or another Client's Job). */
+export async function findClientJob(token: string | null | undefined, jobId: string): Promise<ClientJob | null> {
+  const { address } = await requireAuthSession(token);
+  if (!/^\d{1,9}$/.test(jobId)) return null;
+  const job = await prisma.job.findFirst({ where: { onChainJobId: Number(jobId), clientAddress: address } });
+  return job ? toClientJob(job) : null;
+}

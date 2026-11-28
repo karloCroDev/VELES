@@ -47,3 +47,7 @@ _Avoid_: Order, task, ticket, bounty
 **Assessment Report**:
 The immutable package of damage findings, photographs, and valuation submitted by the assigned **Assessor** to fulfill a **Job** and release escrowed funds.
 _Avoid_: Review, submission, document, claim
+
+## Notes
+
+- **Asset categories** are bit indices 0–13 (`ASSET_CATEGORIES`), not the spec's 4-value mask. An **Assessor**'s certification is a bitmask over these indices, so **Matcher** eligibility must test `mask & (1 << category)`.

@@ -3,12 +3,17 @@
 import * as React from "react";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
+import { formatUnits } from "viem";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useAccount, usePublicClient, useReadContract, useWalletClient } from "wagmi";
 import { Button, MaterialIcon } from "@/components/ui";
 import { Callout, CategoryTile, SectionCard } from "@/components/domain";
 import { cn } from "@/lib/utils";
+import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
+import { MEURC_DECIMALS, getConfiguredMockEurcAddress, mockEurcAbi } from "@/lib/meurc";
+import { recordPostedJobAction } from "@/server/actions/jobs";
+import { claimOwnershipCredentialsAction } from "@/server/actions/registry";
 import {
-  DEMO_WALLET_BALANCE_MEURC,
   formatMeurc,
   splitEscrow,
   type OwnershipCredential,
@@ -29,16 +34,44 @@ type FlowStage = 0 | 1 | 2 | 3 | 4 | 5;
 
 const FLOW_STEPS = [
   { title: "Certifikat učitan", description: "Potpis Registra je valjan, rok do {validUntil}." },
-  { title: "Generiraj ZK dokaz vlasništva", description: "Računa se u pregledniku, traje nekoliko sekundi." },
+  {
+    title: "Generiraj ZK dokaz vlasništva",
+    description: "Opis i slike šifriraju se i spremaju na IPFS, dokaz se računa u pregledniku.",
+  },
   { title: "Odobri {amount}", description: "Transakcija approve za ugovor JobMarket." },
   { title: "Objavi posao", description: "Transakcija postJob zaključava iznos u escrow." },
 ] as const;
+
+type JobRecord = Parameters<typeof recordPostedJobAction>[0];
 
 export function ClientJobPostForm({ credentials }: { credentials: OwnershipCredential[] }) {
   const [photos, setPhotos] = React.useState<File[]>([]);
   const [photoError, setPhotoError] = React.useState<string | null>(null);
   const [stage, setStage] = React.useState<FlowStage>(0);
+  const [flowError, setFlowError] = React.useState<string | null>(null);
+  const [postedJobId, setPostedJobId] = React.useState<number | null>(null);
+  // Kept after a failed save so the description key is not lost once the Job is on chain.
+  const [unsaved, setUnsaved] = React.useState<JobRecord | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const { address, chainId } = useAccount();
+  const publicClient = usePublicClient();
+  const { data: walletClient } = useWalletClient();
+  const jobMarket = getConfiguredJobMarketAddress();
+  const meurcAddress = getConfiguredMockEurcAddress(chainId ?? 0);
+  const { data: balanceRaw } = useReadContract({
+    address: meurcAddress ?? undefined,
+    abi: mockEurcAbi,
+    functionName: "balanceOf",
+    args: address ? [address] : undefined,
+    query: { enabled: Boolean(address && meurcAddress) },
+  });
+  const balance = balanceRaw === undefined ? null : Number(formatUnits(balanceRaw, MEURC_DECIMALS));
+
+  const hasSignedCredential = credentials.some((c) => c.data);
+  React.useEffect(() => {
+    // Rendering must not write; mark the Credentials claimed once they reached the browser.
+    if (hasSignedCredential) void claimOwnershipCredentialsAction();
+  }, [hasSignedCredential]);
 
   const form = useForm<ClientJobPostValues>({
     resolver: zodResolver(clientJobPostSchema),
@@ -58,17 +91,85 @@ export function ClientJobPostForm({ credentials }: { credentials: OwnershipCrede
   const credential = credentials.find((c) => c.id === credentialId);
   const price = credential?.assessmentPriceMeurc ?? 0;
   const { assessor, fee } = splitEscrow(price);
-  const insufficient = price > DEMO_WALLET_BALANCE_MEURC;
+  const insufficient = balance !== null && price > balance;
   const busy = stage > 0 && stage < 5;
 
-  React.useEffect(() => {
-    if (!busy) return;
-    // TODO(on-chain): replace the timed demo with the real flow —
-    // generate the Groth16 ownership proof in the browser, `approve` mEURC for JobMarket,
-    // then `postJob`, verify the receipt via a Server Action and trigger the Matcher.
-    const timer = window.setTimeout(() => setStage((s) => (s + 1) as FlowStage), 900);
-    return () => window.clearTimeout(timer);
-  }, [busy, stage]);
+  const saveJob = async (record: JobRecord) => {
+    const saved = await recordPostedJobAction(record);
+    if (!saved.ok) {
+      setUnsaved(record);
+      throw new Error(`Posao je na lancu, ali spremanje ključa nije uspjelo: ${saved.error}`);
+    }
+    setUnsaved(null);
+    setFlowError(null);
+    setPostedJobId(saved.job.onChainJobId);
+    setStage(5);
+  };
+
+  const postJob = async (values: ClientJobPostValues) => {
+    const signed = credential?.data;
+    if (!signed) return setFlowError("Odabrani certifikat nema potpis Registra.");
+    if (!address || !walletClient || !publicClient || !jobMarket || !meurcAddress) {
+      return setFlowError("Spojite novčanik na podržanu mrežu.");
+    }
+    setFlowError(null);
+    try {
+      setStage(2);
+      const { encryptJobPayload, fileToPhoto } = await import("@/lib/job-encryption");
+      const encrypted = await encryptJobPayload({
+        description: values.detailedDescription,
+        photos: await Promise.all(photos.map(fileToPhoto)),
+      });
+      const upload = await fetch("/api/ipfs", { method: "POST", body: encrypted.ciphertext });
+      if (!upload.ok) {
+        throw new Error(upload.status === 401 ? "Prijavite se (SIWE) prije objave." : "Spremanje na IPFS nije uspjelo.");
+      }
+      const { cid } = (await upload.json()) as { cid: string };
+      const { proveOwnership } = await import("@/lib/ownership-credential");
+      const block = await publicClient.getBlock();
+      const proof = await proveOwnership(signed, address, Number(block.timestamp));
+
+      setStage(3);
+      const escrow = await publicClient.readContract({
+        address: jobMarket,
+        abi: jobMarketAbi,
+        functionName: "categoryPrice",
+        args: [signed.category],
+      });
+      const approveHash = await walletClient.writeContract({
+        address: meurcAddress,
+        abi: mockEurcAbi,
+        functionName: "approve",
+        args: [jobMarket, escrow],
+        account: address,
+        chain: walletClient.chain,
+      });
+      await publicClient.waitForTransactionReceipt({ hash: approveHash });
+
+      setStage(4);
+      const txHash = await walletClient.writeContract({
+        address: jobMarket,
+        abi: jobMarketAbi,
+        functionName: "postJob",
+        args: [
+          signed.category,
+          BigInt(proof.vehicleCommitment),
+          encrypted.descriptionHash,
+          cid,
+          values.publicSummary,
+          { timestamp: block.timestamp, ...proof.calldata },
+        ],
+        account: address,
+        chain: walletClient.chain,
+      });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status !== "success") throw new Error("Transakcija postJob nije uspjela.");
+      await saveJob({ txHash, location: values.location, descriptionKey: encrypted.key });
+    } catch (err) {
+      setFlowError(err instanceof Error ? err.message : String(err));
+      setStage(0);
+    }
+  };
 
   const stepState = (i: number): StepState => {
     const stepNo = i + 1;
@@ -91,9 +192,9 @@ export function ClientJobPostForm({ credentials }: { credentials: OwnershipCrede
     if (!error) setPhotos((prev) => [...prev, ...files].slice(0, 10));
   };
 
-  const onSubmit = handleSubmit(() => {
+  const onSubmit = handleSubmit((values) => {
     if (photoError || insufficient) return;
-    setStage(2);
+    void postJob(values);
   });
 
   const summaryId = "job-public-summary";
@@ -309,8 +410,7 @@ export function ClientJobPostForm({ credentials }: { credentials: OwnershipCrede
           <Divider />
           <dl className="flex w-full flex-col gap-4">
             <DetailRow label="U escrow ide" value={formatMeurc(price)} strong />
-            {/* TODO(on-chain): read the connected Client's mEURC balance via viem. */}
-            <DetailRow label="Saldo novčanika" value={formatMeurc(DEMO_WALLET_BALANCE_MEURC)} />
+            <DetailRow label="Saldo novčanika" value={balance === null ? "—" : formatMeurc(balance)} />
           </dl>
           <Button
             type="submit"
@@ -337,9 +437,25 @@ export function ClientJobPostForm({ credentials }: { credentials: OwnershipCrede
           <p id="job-post-refund-note" className="type-caption-sm text-mute">
             Ako nitko ne prihvati u roku od 24 h, iznos vam se vraća u cijelosti.
           </p>
-          {stage === 5 ? (
-            <Callout tone="success" title="Demo: tijek objave je završen">
-              Dokaz i transakcije su simulirani — posao još nije zapisan na lanac.{" "}
+          {flowError ? (
+            <p role="alert" className="flex items-start gap-1 type-caption-sm text-accent-red">
+              <MaterialIcon name="error" size="sm" className="mt-0.5" />
+              {flowError}
+            </p>
+          ) : null}
+          {unsaved ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              onClick={() => saveJob(unsaved).catch((err: Error) => setFlowError(err.message))}
+            >
+              Ponovno spremi posao
+            </Button>
+          ) : null}
+          {stage === 5 && postedJobId !== null ? (
+            <Callout tone="success" title={`Posao #${postedJobId} je objavljen`}>
+              Iznos je zaključan u escrow, a posao je u statusu Otvoren.{" "}
               <Link href="/client/jobs" className="underline">
                 Natrag na moje poslove
               </Link>

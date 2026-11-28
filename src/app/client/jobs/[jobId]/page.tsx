@@ -3,19 +3,25 @@ import { notFound } from "next/navigation";
 import { MaterialIcon } from "@/components/ui";
 import { SectionCard, StatusBadge } from "@/components/domain";
 import { PageContent, TopBar } from "@/components/shell";
-import { CopyJobLinkButton, ReportDecision } from "@/components/client/job-detail-actions";
-import { CLIENT_JOBS, formatMeurc, getClientJob, splitEscrow, type ClientJob } from "@/components/client/data";
+import { CancelJobButton, CopyJobLinkButton, ReportDecision } from "@/components/client/job-detail-actions";
+import { formatMeurc, splitEscrow, type ClientJob } from "@/components/client/data";
 import { DetailRow, Divider, PhotoThumb, Stepper, TxLink } from "@/components/client/parts";
+import { findClientJob } from "@/server/jobs";
+import { AuthUnauthorizedError, sessionToken } from "@/server/siwe-session";
 
 type Params = Promise<{ jobId: string }>;
 
-export function generateStaticParams() {
-  return CLIENT_JOBS.map((job) => ({ jobId: job.id }));
+/** The session Client's Job, or `null` when signed out, unknown, or another Client's Job. */
+async function loadJob(jobId: string): Promise<ClientJob | null> {
+  return findClientJob(await sessionToken(), jobId).catch((err) => {
+    if (err instanceof AuthUnauthorizedError) return null;
+    throw err;
+  });
 }
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { jobId } = await params;
-  return { title: getClientJob(jobId) ? `Posao #${jobId} · Veles` : "Posao nije pronađen · Veles" };
+  return { title: (await loadJob(jobId)) ? `Posao #${jobId} · Veles` : "Posao nije pronađen · Veles" };
 }
 
 function TimelineCard({ job }: { job: ClientJob }) {
@@ -43,7 +49,7 @@ function TransactionsCard({ job }: { job: ClientJob }) {
 
 export default async function ClientJobDetailPage({ params }: { params: Params }) {
   const { jobId } = await params;
-  const job = getClientJob(jobId);
+  const job = await loadJob(jobId);
   if (!job) notFound();
 
   const { assessor: assessorPayout } = splitEscrow(job.escrowMeurc);
@@ -141,6 +147,9 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
             ) : (
               <SectionCard title="Procjenitelj" description="Kontakt postaje vidljiv kad procjenitelj prihvati posao.">
                 <p className="type-body-xs text-mute">Matcher još traži procjenitelja u blizini.</p>
+                {job.status === "Otvoren" ? (
+                  <CancelJobButton jobId={job.id} escrowLabel={formatMeurc(job.escrowMeurc)} />
+                ) : null}
               </SectionCard>
             )}
 
