@@ -1,0 +1,390 @@
+/**
+ * Shared Veles domain components, built from the Figma design-system page
+ * (Status Badge, Category Tile, Stat Tile, Tab, Job Card, Callout, page header).
+ * Used across Client, Assessor and Super Admin screens.
+ */
+import * as React from "react";
+import Link from "next/link";
+import { cva, type VariantProps } from "class-variance-authority";
+import { MaterialIcon } from "@/components/ui";
+import { cn } from "@/lib/utils";
+
+/* ------------------------------------------------------------------ Page header */
+
+/** Figma "page header": heading/lg title + body/xs description. */
+export function PageHeader({
+  title,
+  description,
+  actions,
+  className,
+}: {
+  title: React.ReactNode;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex w-full flex-wrap items-start gap-4", className)}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <h1 className="type-heading-lg">{title}</h1>
+        {description ? <p className="type-body-xs text-mute">{description}</p> : null}
+      </div>
+      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Status Badge */
+
+export type StatusTone = "info" | "purple" | "attention" | "success" | "danger" | "neutral";
+
+const STATUS_DOT: Record<StatusTone, string> = {
+  info: "bg-accent-blue",
+  purple: "bg-accent-purple",
+  attention: "bg-primary",
+  success: "bg-accent-green",
+  danger: "bg-accent-red",
+  neutral: "bg-mute",
+};
+
+const STATUS_FILL: Record<StatusTone, string> = {
+  info: "bg-accent-blue-soft",
+  purple: "bg-accent-purple-soft",
+  attention: "bg-surface-soft",
+  success: "bg-accent-green-soft",
+  danger: "bg-accent-red-soft",
+  neutral: "bg-surface-soft",
+};
+
+/**
+ * Figma tone mapping: Otvoren=Info, Dodijeljen=Purple, Izvještaj predan / Na čekanju=Attention,
+ * Završen / Aktivan=Success, U sporu / Opozvan=Danger, Otkazan / Istekao=Neutral.
+ */
+export const STATUS_TONES: Record<string, StatusTone> = {
+  Otvoren: "info",
+  Dodijeljen: "purple",
+  "Izvještaj predan": "attention",
+  "Na čekanju": "attention",
+  Završen: "success",
+  Aktivan: "success",
+  "U sporu": "danger",
+  Opozvan: "danger",
+  Otkazan: "neutral",
+  Istekao: "neutral",
+};
+
+/** Figma "Status Badge" (28:223): pill, ink text for AA contrast, the dot carries the hue. */
+export function StatusBadge({
+  label,
+  tone,
+  className,
+}: {
+  label: string;
+  tone?: StatusTone;
+  className?: string;
+}) {
+  const t = tone ?? STATUS_TONES[label] ?? "neutral";
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 type-caption-sm text-ink",
+        STATUS_FILL[t],
+        className
+      )}
+    >
+      <span aria-hidden className={cn("size-1.5 rounded-full", STATUS_DOT[t])} />
+      {label}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ Category Tile */
+
+/**
+ * Asset categories in Credential bit order (Figma "Category Tile" 28:285):
+ * bit 0 = osobni automobil … bit 13 = plovilo u gradnji.
+ */
+export const ASSET_CATEGORIES = [
+  { bit: 0, label: "Osobni automobil", icon: "directions_car" },
+  { bit: 1, label: "Laka teretna vozila", icon: "airport_shuttle" },
+  { bit: 2, label: "Teretno vozilo", icon: "local_shipping" },
+  { bit: 3, label: "Motocikl", icon: "two_wheeler" },
+  { bit: 4, label: "Autobus", icon: "directions_bus" },
+  { bit: 5, label: "Prikolica", icon: "rv_hookup" },
+  { bit: 6, label: "Traktor i radni stroj", icon: "agriculture" },
+  { bit: 7, label: "Specijalno vozilo", icon: "fire_truck" },
+  { bit: 8, label: "Brodica", icon: "directions_boat" },
+  { bit: 9, label: "Jahta", icon: "sailing" },
+  { bit: 10, label: "Jedrilica", icon: "sailing" },
+  { bit: 11, label: "Brzo plovilo", icon: "speed" },
+  { bit: 12, label: "Gospodarsko plovilo", icon: "directions_boat_filled" },
+  { bit: 13, label: "Plovilo u gradnji", icon: "construction" },
+] as const;
+
+/** Figma "Category Tile": 32px soft square holding a 16px Material Symbol. */
+export function CategoryTile({
+  icon,
+  className,
+  label,
+}: {
+  icon: string;
+  className?: string;
+  label?: string;
+}) {
+  return (
+    <span
+      role={label ? "img" : undefined}
+      aria-label={label}
+      className={cn(
+        "flex size-8 shrink-0 items-center justify-center rounded-md border border-hairline-soft bg-surface-soft text-ink",
+        className
+      )}
+    >
+      <MaterialIcon name={icon} size="sm" />
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ Stat Tile */
+
+/** Figma "Stat Tile" (29:273): label / display value / hint. */
+export function StatTile({
+  label,
+  value,
+  hint,
+  className,
+}: {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-1 flex-col gap-1 rounded-md border border-hairline bg-surface-card p-6",
+        className
+      )}
+    >
+      <p className="type-caption-sm text-mute">{label}</p>
+      <p className="text-[24px] font-bold leading-[1.33] tracking-[-0.6px] text-ink">{value}</p>
+      {hint ? <p className="type-caption-sm text-body">{hint}</p> : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Filter Tab */
+
+const filterTabVariants = cva(
+  "inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md border px-3 py-1 type-body-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)]",
+  {
+    variants: {
+      active: {
+        true: "border-hairline bg-surface-card text-ink",
+        false: "border-transparent text-body hover:bg-surface-soft",
+      },
+    },
+    defaultVariants: { active: false },
+  }
+);
+
+type FilterTabBase = VariantProps<typeof filterTabVariants> & {
+  label: React.ReactNode;
+  count?: React.ReactNode;
+  className?: string;
+};
+
+/**
+ * Figma "Tab" (28:233): page-level filter tab with optional counter.
+ * Renders a Link when `href` is given, otherwise a button (use `onClick`).
+ */
+export function FilterTab({
+  label,
+  count,
+  active,
+  className,
+  href,
+  onClick,
+}: FilterTabBase & { href?: string; onClick?: () => void }) {
+  const body = (
+    <>
+      <span>{label}</span>
+      {count !== undefined ? <span className="type-caption-sm text-body">{count}</span> : null}
+    </>
+  );
+  const classes = cn(filterTabVariants({ active: Boolean(active) }), className);
+  if (href) {
+    return (
+      <Link href={href} className={classes} aria-current={active ? "page" : undefined}>
+        {body}
+      </Link>
+    );
+  }
+  return (
+    <button type="button" onClick={onClick} className={classes} aria-pressed={Boolean(active)}>
+      {body}
+    </button>
+  );
+}
+
+export function FilterTabs({ className, children }: { className?: string; children: React.ReactNode }) {
+  return <div className={cn("flex w-full flex-wrap items-start gap-1", className)}>{children}</div>;
+}
+
+/* ------------------------------------------------------------------ Group title */
+
+/** Figma "group title": body/sm-strong label + soft count chip. */
+export function GroupTitle({ title, count }: { title: React.ReactNode; count?: React.ReactNode }) {
+  return (
+    <div className="flex w-full items-center gap-2">
+      <h2 className="type-body-sm-strong text-ink">{title}</h2>
+      {count !== undefined ? (
+        <span className="rounded-sm bg-surface-soft px-2 py-0.5 type-caption-sm text-body">{count}</span>
+      ) : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Job Card */
+
+/**
+ * Figma "Job Card" (29:244): category tile, title, status badge, public damage summary, then a
+ * hairline-divided footer with escrow amount · wave · distance and one action.
+ * Flat on cream: white fill, 1px hairline, 6px radius, 24px padding, no shadow.
+ */
+export function JobCard({
+  icon,
+  title,
+  subtitle,
+  status,
+  statusTone,
+  summary,
+  meta,
+  action,
+  className,
+}: {
+  icon: string;
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  status?: string;
+  statusTone?: StatusTone;
+  summary?: React.ReactNode;
+  meta?: React.ReactNode;
+  action?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <article
+      className={cn(
+        "flex w-full flex-col gap-4 rounded-md border border-hairline bg-surface-card p-6",
+        className
+      )}
+    >
+      <div className="flex w-full items-start gap-3">
+        <CategoryTile icon={icon} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h3 className="type-body-sm-strong text-ink">{title}</h3>
+          {subtitle ? <p className="type-caption-sm text-mute">{subtitle}</p> : null}
+        </div>
+        {status ? <StatusBadge label={status} tone={statusTone} /> : null}
+      </div>
+      {summary ? <p className="type-body-xs text-body">{summary}</p> : null}
+      {meta || action ? (
+        <div className="flex w-full flex-wrap items-center gap-2 border-t border-hairline-soft pt-4">
+          <p className="min-w-0 flex-1 type-caption-sm text-mute">{meta}</p>
+          {action}
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+/* ------------------------------------------------------------------ Callout */
+
+const calloutVariants = cva("flex w-full items-start gap-3 rounded-md px-6 py-4 text-ink", {
+  variants: {
+    tone: {
+      info: "bg-accent-blue-soft",
+      success: "bg-accent-green-soft",
+      warning: "bg-accent-red-soft",
+      danger: "bg-accent-red-soft",
+      purple: "bg-accent-purple-soft",
+      neutral: "bg-surface-soft",
+    },
+  },
+  defaultVariants: { tone: "info" },
+});
+
+const CALLOUT_ICON: Record<NonNullable<VariantProps<typeof calloutVariants>["tone"]>, string> = {
+  info: "info",
+  success: "check_circle",
+  warning: "error",
+  danger: "error",
+  purple: "shield",
+  neutral: "info",
+};
+
+/**
+ * Figma "Callout" (28:315): inline notice for in-app explanations (ZK proof, escrow, simulated
+ * Registry, errors). Pastel fills inside content areas only — never as card backgrounds.
+ */
+export function Callout({
+  title,
+  children,
+  tone,
+  icon,
+  className,
+}: VariantProps<typeof calloutVariants> & {
+  title?: React.ReactNode;
+  children?: React.ReactNode;
+  icon?: string;
+  className?: string;
+}) {
+  const t = tone ?? "info";
+  return (
+    <div role="note" className={cn(calloutVariants({ tone: t }), className)}>
+      <MaterialIcon name={icon ?? CALLOUT_ICON[t]} size="sm" className="mt-1" />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 type-body-sm">
+        {title ? <p className="font-semibold">{title}</p> : null}
+        {children ? <div>{children}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Section card */
+
+/** Plain content card used for form sections and detail panels (white, hairline, 6px, 24px). */
+export function SectionCard({
+  title,
+  description,
+  actions,
+  className,
+  children,
+}: {
+  title?: React.ReactNode;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <section
+      className={cn(
+        "flex w-full flex-col gap-4 rounded-md border border-hairline bg-surface-card p-6",
+        className
+      )}
+    >
+      {title || description || actions ? (
+        <div className="flex w-full items-start gap-4">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            {title ? <h2 className="type-body-strong text-ink">{title}</h2> : null}
+            {description ? <p className="type-caption-sm text-mute">{description}</p> : null}
+          </div>
+          {actions}
+        </div>
+      ) : null}
+      {children}
+    </section>
+  );
+}

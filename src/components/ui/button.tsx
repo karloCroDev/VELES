@@ -13,7 +13,7 @@ const buttonVariants = cva(
         primary:
           "bg-primary text-on-primary font-bold active:bg-primary-pressed border border-transparent",
         secondary:
-          "bg-surface-soft text-ink font-bold active:bg-hairline-soft border border-transparent",
+          "bg-surface-soft text-ink font-bold active:bg-hairline-soft border border-hairline",
         tertiary:
           "bg-transparent text-ink font-bold active:bg-surface-soft border border-transparent",
         ghost:
