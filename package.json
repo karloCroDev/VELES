@@ -6,7 +6,8 @@
   "packageManager": "pnpm@12.11.2",
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build && pnpm build:contracts",
+    "build": "prisma generate && pnpm build:circuits && next build && pnpm build:contracts",
+    "build:circuits": "bash circuits/build.sh",
     "build:contracts": "PATH=\"$HOME/.foundry/bin:$PATH\" forge build --root contracts",
     "start": "next start",
     "typecheck": "prisma generate && tsc --noEmit",
