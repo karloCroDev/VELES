@@ -1,0 +1,225 @@
+import type { AssessorApplication } from "@prisma/client";
+import { z } from "zod";
+import { ASSET_CATEGORIES } from "@/components/domain";
+import { hashLicence, type IssuedAssessorCredential } from "@/lib/assessor-credential";
+import { SNARK_SCALAR_FIELD } from "@/lib/ownership-credential";
+import { geocode } from "@/server/adapters/nominatim";
+import { prisma } from "@/server/db";
+import { signAssessorCredential } from "@/server/issuer-eddsa";
+import { requireSuperAdmin } from "@/server/registry";
+import { requireAuthSession } from "@/server/siwe-session";
+
+export class BaseLocationNotFoundError extends Error {
+  readonly status = 422;
+
+  constructor(message = "Base location could not be geocoded") {
+    super(message);
+    this.name = "BaseLocationNotFoundError";
+  }
+}
+
+export class ApplicationStateError extends Error {
+  readonly status = 409;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "ApplicationStateError";
+  }
+}
+
+/** All 14 asset category bits. */
+const ALL_CATEGORIES = 2 ** ASSET_CATEGORIES.length - 1;
+
+export const applicationSchema = z.object({
+  // One field element in the circuit: at most 31 UTF-8 bytes.
+  name: z
+    .string()
+    .trim()
+    .min(2)
+    .refine((v) => new TextEncoder().encode(v).length <= 31, "Name must be at most 31 UTF-8 bytes"),
+  email: z.string().trim().email(),
+  phone: z.string().trim().regex(/^\+?[\d ()/-]{6,20}$/, "Invalid phone number"),
+  baseLocation: z.string().trim().min(3).max(200),
+  categories: z.number().int().min(1).max(ALL_CATEGORIES),
+  // `hashLicence` packs up to 93 UTF-8 bytes.
+  licenceNumber: z
+    .string()
+    .trim()
+    .min(3)
+    .refine((v) => new TextEncoder().encode(v).length <= 93, "Licence number too long"),
+  licenceCid: z.string().trim().regex(/^[A-Za-z0-9]{8,100}$/, "Invalid IPFS CID"),
+  // Raw AES-256 key: 32 bytes = 44 base64 characters.
+  licenceKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid AES-256 key"),
+  assessorCommitment: z
+    .string()
+    .regex(/^\d{1,78}$/)
+    .refine((v) => BigInt(v) < SNARK_SCALAR_FIELD, "assessorCommitment must be a field element"),
+});
+
+/** Application as shown to Super Admins (excludes the licence number and document key). */
+export interface AssessorApplicationView {
+  id: string;
+  walletAddress: string;
+  name: string;
+  email: string;
+  phone: string;
+  baseLocation: string;
+  latitude: number;
+  longitude: number;
+  categories: number;
+  licenceCid: string;
+  status: AssessorApplication["status"];
+  rejectionReason: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+}
+
+function toView(row: AssessorApplication): AssessorApplicationView {
+  return {
+    id: row.id,
+    walletAddress: row.walletAddress,
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    baseLocation: row.baseLocation,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    categories: row.categories,
+    licenceCid: row.licenceCid,
+    status: row.status,
+    rejectionReason: row.rejectionReason,
+    createdAt: row.createdAt.toISOString(),
+    reviewedAt: row.reviewedAt?.toISOString() ?? null,
+  };
+}
+
+/** The session address applies as an Assessor. The base location must geocode (the Matcher needs it). */
+export async function submitAssessorApplication(
+  token: string | null | undefined,
+  input: z.input<typeof applicationSchema>
+): Promise<AssessorApplicationView> {
+  const session = await requireAuthSession(token);
+  const fields = applicationSchema.parse(input);
+  if (await prisma.assessorApplication.count({ where: { walletAddress: session.address, status: "PENDING" } })) {
+    throw new ApplicationStateError("An application is already pending for this address");
+  }
+  const point = await geocode(fields.baseLocation);
+  if (!point) {
+    throw new BaseLocationNotFoundError();
+  }
+  const row = await prisma.assessorApplication.create({
+    data: { ...fields, walletAddress: session.address, latitude: point.lat, longitude: point.lon },
+  });
+  return toView(row);
+}
+
+export async function listAssessorApplications(token: string | null | undefined): Promise<AssessorApplicationView[]> {
+  await requireSuperAdmin(token);
+  const rows = await prisma.assessorApplication.findMany({ orderBy: { createdAt: "desc" }, take: 100 });
+  return rows.map(toView);
+}
+
+/** CID and AES key of the encrypted licence document; the Super Admin's browser decrypts it. */
+export async function getAssessorApplicationDocument(
+  token: string | null | undefined,
+  applicationId: string
+): Promise<{ licenceCid: string; licenceKey: string }> {
+  await requireSuperAdmin(token);
+  return prisma.assessorApplication.findUniqueOrThrow({
+    where: { id: applicationId },
+    select: { licenceCid: true, licenceKey: true },
+  });
+}
+
+const ONE_YEAR_SECONDS = 365 * 24 * 3600;
+
+export const approveSchema = z.object({
+  applicationId: z.string().min(1),
+  expiry: z
+    .number()
+    .int()
+    .refine((v) => v > Math.floor(Date.now() / 1000), "Credential expiry must be in the future")
+    .refine((v) => v < 2 ** 63, "Credential expiry too large")
+    .optional(),
+});
+
+export const rejectSchema = z.object({
+  applicationId: z.string().min(1),
+  reason: z.string().trim().max(500).optional(),
+});
+
+async function findPending(applicationId: string): Promise<AssessorApplication> {
+  const row = await prisma.assessorApplication.findUniqueOrThrow({ where: { id: applicationId } });
+  if (row.status !== "PENDING") {
+    throw new ApplicationStateError("Application is not pending");
+  }
+  return row;
+}
+
+/**
+ * Signs the Issuer Credential (licenceHash computed here; the licence number never leaves the
+ * server) and records the Assessor's contact data and base location for the Matcher.
+ */
+export async function approveAssessorApplication(
+  token: string | null | undefined,
+  input: z.input<typeof approveSchema>
+): Promise<AssessorApplicationView> {
+  const session = await requireSuperAdmin(token);
+  const { applicationId, expiry } = approveSchema.parse(input);
+  const row = await findPending(applicationId);
+  const credential = await signAssessorCredential({
+    name: row.name,
+    categories: row.categories,
+    expiry: expiry ?? Math.floor(Date.now() / 1000) + ONE_YEAR_SECONDS,
+    licenceHash: await hashLicence(row.licenceNumber),
+    assessorCommitment: row.assessorCommitment,
+  });
+  const assessor = {
+    commitmentHash: row.assessorCommitment,
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    baseLocation: row.baseLocation,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    categories: row.categories,
+  };
+  const [updated] = await prisma.$transaction([
+    prisma.assessorApplication.update({
+      where: { id: row.id, status: "PENDING" },
+      data: { status: "APPROVED", credential: { ...credential }, reviewedBy: session.address, reviewedAt: new Date() },
+    }),
+    prisma.assessor.upsert({
+      where: { walletAddress: row.walletAddress },
+      update: assessor,
+      create: { walletAddress: row.walletAddress, ...assessor },
+    }),
+  ]);
+  return toView(updated);
+}
+
+export async function rejectAssessorApplication(
+  token: string | null | undefined,
+  input: z.input<typeof rejectSchema>
+): Promise<AssessorApplicationView> {
+  const session = await requireSuperAdmin(token);
+  const { applicationId, reason } = rejectSchema.parse(input);
+  await findPending(applicationId);
+  const updated = await prisma.assessorApplication.update({
+    where: { id: applicationId, status: "PENDING" },
+    data: { status: "REJECTED", rejectionReason: reason ?? null, reviewedBy: session.address, reviewedAt: new Date() },
+  });
+  return toView(updated);
+}
+
+/** The session address's latest application, with its Credential once approved. */
+export async function getOwnAssessorApplication(
+  token: string | null | undefined
+): Promise<(AssessorApplicationView & { credential: IssuedAssessorCredential | null }) | null> {
+  const session = await requireAuthSession(token);
+  const row = await prisma.assessorApplication.findFirst({
+    where: { walletAddress: session.address },
+    orderBy: { createdAt: "desc" },
+  });
+  return row && { ...toView(row), credential: (row.credential as IssuedAssessorCredential | null) ?? null };
+}
