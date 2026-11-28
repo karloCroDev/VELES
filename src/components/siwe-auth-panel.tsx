@@ -1,8 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { SiweMessage } from "siwe";
-import { getAddress } from "viem";
 import { useAccount, useChainId, useSignMessage } from "wagmi";
 import {
   type AuthenticatedSession,
@@ -24,6 +22,10 @@ import {
   MaterialIcon,
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
+import {
+  buildSiweMessageParams,
+  isSupportedChainId,
+} from "@/lib/web3-config";
 
 export const SIWE_SESSION_CHANGED_EVENT = "veles:siwe-session-changed";
 
@@ -36,8 +38,9 @@ export function SiweAuthPanel({
   className,
   onSessionChange,
 }: SiweAuthPanelProps) {
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
+  const { address, isConnected, status, chainId: accountChainId } = useAccount();
+  const fallbackChainId = useChainId();
+  const activeChainId = isConnected ? accountChainId : fallbackChainId;
   const { signMessageAsync } = useSignMessage();
 
   const [session, setSession] = React.useState<AuthenticatedSession | null>(
@@ -67,8 +70,13 @@ export function SiweAuthPanel({
   );
 
   React.useEffect(() => {
+    if (status === "reconnecting" || status === "connecting") {
+      return;
+    }
+
     let cancelled = false;
-    const activeAddress = isConnected && address ? address : null;
+    const activeAddress =
+      status === "connected" && isConnected && address ? address : null;
 
     async function syncSession() {
       setIsSyncing(true);
@@ -103,11 +111,18 @@ export function SiweAuthPanel({
     return () => {
       cancelled = true;
     };
-  }, [address, isConnected, publishSessionUpdate]);
+  }, [address, isConnected, status, publishSessionUpdate]);
 
   async function handleSignIn() {
     if (!isConnected || !address) {
       setErrorMessage("Connect your Ethereum wallet before signing in.");
+      return;
+    }
+
+    if (!isSupportedChainId(activeChainId)) {
+      setErrorMessage(
+        "Switch your wallet network to Foundry Anvil (31337) or Ethereum Sepolia (11155111) before signing in."
+      );
       return;
     }
 
@@ -117,7 +132,6 @@ export function SiweAuthPanel({
 
     try {
       const { nonce } = await createSiweNonceAction();
-      const checksumAddress = getAddress(address);
       const domain =
         typeof window !== "undefined" && window.location.host
           ? window.location.host
@@ -127,18 +141,14 @@ export function SiweAuthPanel({
           ? window.location.origin
           : "http://localhost:3000";
 
-      const siweMessage = new SiweMessage({
-        domain,
-        address: checksumAddress,
-        statement: "Sign in with Ethereum to VELES (ProcjenaLink).",
-        uri,
-        version: "1",
-        chainId,
+      const { message: preparedMessage } = buildSiweMessageParams({
+        address,
+        chainId: activeChainId,
         nonce,
-        issuedAt: new Date().toISOString(),
+        domain,
+        uri,
       });
 
-      const preparedMessage = siweMessage.prepareMessage();
       const signature = await signMessageAsync({ message: preparedMessage });
       const verified = await verifySiweAction({
         message: preparedMessage,

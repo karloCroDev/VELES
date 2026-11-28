@@ -1,10 +1,22 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { SiweMessage, generateNonce } from "siwe";
 import { getAddress } from "viem";
+import {
+  ANVIL_CHAIN_ID,
+  SEPOLIA_CHAIN_ID,
+  buildSiweMessageParams,
+  isSupportedChainId,
+  type SiweMessageBuildResult,
+} from "@/lib/web3-config";
 import { prisma } from "@/server/db";
 
+export { buildSiweMessageParams, type SiweMessageBuildResult };
+
 export const SESSION_COOKIE_NAME = "veles_session";
-export const SUPPORTED_SIWE_CHAIN_IDS = [31337, 11155111] as const;
+export const SUPPORTED_SIWE_CHAIN_IDS = [
+  ANVIL_CHAIN_ID,
+  SEPOLIA_CHAIN_ID,
+] as const;
 
 const DEFAULT_NONCE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -99,56 +111,6 @@ export async function createSiweNonceRecord(ttlMs = DEFAULT_NONCE_TTL_MS): Promi
   };
 }
 
-export interface SiweMessageBuildResult {
-  domain: string;
-  address: `0x${string}`;
-  statement: string;
-  uri: string;
-  version: "1";
-  chainId: number;
-  nonce: string;
-  issuedAt: string;
-  message: string;
-}
-
-export function buildSiweMessageParams(params: {
-  address: string;
-  chainId: number;
-  nonce: string;
-  domain?: string;
-  uri?: string;
-}): SiweMessageBuildResult {
-  const checksumAddress = getAddress(params.address);
-  const domain = params.domain || "localhost:3000";
-  const uri = params.uri || "http://localhost:3000";
-  const statement = "Sign in with Ethereum to VELES (ProcjenaLink).";
-  const version = "1" as const;
-  const issuedAt = new Date().toISOString();
-
-  const siweMessage = new SiweMessage({
-    domain,
-    address: checksumAddress,
-    statement,
-    uri,
-    version,
-    chainId: params.chainId,
-    nonce: params.nonce,
-    issuedAt,
-  });
-
-  return {
-    domain,
-    address: checksumAddress,
-    statement,
-    uri,
-    version,
-    chainId: params.chainId,
-    nonce: params.nonce,
-    issuedAt,
-    message: siweMessage.prepareMessage(),
-  };
-}
-
 export async function verifySiweAndCreateSession(params: {
   message: string;
   signature: string;
@@ -171,13 +133,9 @@ export async function verifySiweAndCreateSession(params: {
     throw new Error("Invalid SIWE signature");
   }
 
-  if (
-    !SUPPORTED_SIWE_CHAIN_IDS.includes(
-      siweMessage.chainId as (typeof SUPPORTED_SIWE_CHAIN_IDS)[number]
-    )
-  ) {
+  if (!isSupportedChainId(siweMessage.chainId)) {
     throw new Error(
-      `Unsupported chainId ${siweMessage.chainId}: only Anvil (31337) and Sepolia (11155111) are allowed`
+      `Unsupported chainId ${siweMessage.chainId}: only Anvil (${ANVIL_CHAIN_ID}) and Sepolia (${SEPOLIA_CHAIN_ID}) are allowed`
     );
   }
 
@@ -260,6 +218,21 @@ export async function requireAuthSession(
   return session;
 }
 
+async function deleteSessionRecord(sessionId: string): Promise<{
+  authenticated: false;
+  session: null;
+  invalidated: true;
+}> {
+  await prisma.session.deleteMany({
+    where: { id: sessionId },
+  });
+  return {
+    authenticated: false,
+    session: null,
+    invalidated: true,
+  };
+}
+
 export async function invalidateSessionByToken(
   token: string | undefined | null
 ): Promise<void> {
@@ -268,9 +241,7 @@ export async function invalidateSessionByToken(
     return;
   }
 
-  await prisma.session.deleteMany({
-    where: { id: sessionId },
-  });
+  await deleteSessionRecord(sessionId);
 }
 
 export async function syncSessionWithWalletAddress(params: {
@@ -291,39 +262,18 @@ export async function syncSessionWithWalletAddress(params: {
   }
 
   if (!params.activeAddress || params.activeAddress.trim() === "") {
-    await prisma.session.deleteMany({
-      where: { id: session.id },
-    });
-    return {
-      authenticated: false,
-      session: null,
-      invalidated: true,
-    };
+    return deleteSessionRecord(session.id);
   }
 
   let normalizedActive: `0x${string}`;
   try {
     normalizedActive = getAddress(params.activeAddress);
   } catch {
-    await prisma.session.deleteMany({
-      where: { id: session.id },
-    });
-    return {
-      authenticated: false,
-      session: null,
-      invalidated: true,
-    };
+    return deleteSessionRecord(session.id);
   }
 
   if (normalizedActive !== getAddress(session.address)) {
-    await prisma.session.deleteMany({
-      where: { id: session.id },
-    });
-    return {
-      authenticated: false,
-      session: null,
-      invalidated: true,
-    };
+    return deleteSessionRecord(session.id);
   }
 
   return {

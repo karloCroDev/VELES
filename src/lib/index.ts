@@ -9,8 +9,11 @@ export {
 } from "./schemas";
 export {
   ANVIL_CHAIN_ID,
+  ANVIL_DEFAULT_RPC_URL,
   SEPOLIA_CHAIN_ID,
+  SEPOLIA_DEFAULT_RPC_URL,
   SUPPORTED_CHAINS,
+  buildSiweMessageParams,
   createVelesWagmiConfig,
   formatWalletAddress,
   getChainMetadata,
@@ -18,6 +21,7 @@ export {
   normalizeWalletAddress,
   wagmiConfig,
   type ChainMetadata,
+  type SiweMessageBuildResult,
   type SupportedChainId,
 } from "./web3-config";
 export {

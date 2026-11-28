@@ -7,10 +7,10 @@ import {MockEURC} from "../src/MockEURC.sol";
 /// @title DeployScript
 /// @notice Deploys the 6-decimal MockEURC (mEURC) stablecoin contract to Anvil or Sepolia.
 contract DeployScript is Script {
-    function run() public returns (MockEURC token) {
+    function run() public returns (MockEURC meurc) {
         vm.startBroadcast();
-        token = new MockEURC();
-        console2.log("MockEURC (mEURC) deployed at:", address(token));
+        meurc = new MockEURC();
+        console2.log("MockEURC (mEURC) deployed at:", address(meurc));
         vm.stopBroadcast();
     }
 }

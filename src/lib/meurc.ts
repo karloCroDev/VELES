@@ -156,7 +156,6 @@ export const mockEurcAbi = [
 export function getConfiguredMockEurcAddress(): `0x${string}` {
   const configured =
     process.env.NEXT_PUBLIC_MOCK_EURC_ADDRESS ||
-    process.env.MOCK_EURC_ADDRESS ||
     DEFAULT_ANVIL_MOCK_EURC_ADDRESS;
   return configured as `0x${string}`;
 }
@@ -195,12 +194,12 @@ export function parseMeurcAmount(humanAmount: string): bigint {
 
 export async function readOnChainMeurcBalance(params: {
   publicClient: PublicClient;
-  tokenAddress: `0x${string}`;
+  meurcAddress: `0x${string}`;
   account: `0x${string}`;
 }): Promise<bigint> {
-  const { publicClient, tokenAddress, account } = params;
+  const { publicClient, meurcAddress, account } = params;
   return publicClient.readContract({
-    address: tokenAddress,
+    address: meurcAddress,
     abi: mockEurcAbi,
     functionName: "balanceOf",
     args: [account],
@@ -210,19 +209,19 @@ export async function readOnChainMeurcBalance(params: {
 export async function claimOnChainMeurcFaucet(params: {
   walletClient: WalletClient;
   publicClient: PublicClient;
-  tokenAddress: `0x${string}`;
+  meurcAddress: `0x${string}`;
   account: `0x${string}` | Account;
 }): Promise<{
   txHash: `0x${string}`;
   receipt: TransactionReceipt;
   newBalance: bigint;
 }> {
-  const { walletClient, publicClient, tokenAddress, account } = params;
+  const { walletClient, publicClient, meurcAddress, account } = params;
   const accountAddress =
     typeof account === "string" ? account : account.address;
 
   const txHash = await walletClient.writeContract({
-    address: tokenAddress,
+    address: meurcAddress,
     abi: mockEurcAbi,
     functionName: "faucet",
     account,
@@ -235,7 +234,7 @@ export async function claimOnChainMeurcFaucet(params: {
 
   const newBalance = await readOnChainMeurcBalance({
     publicClient,
-    tokenAddress,
+    meurcAddress,
     account: accountAddress,
   });
 

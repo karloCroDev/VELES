@@ -189,7 +189,7 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
   let publicClient: PublicClient;
   let deployerWalletClient: WalletClient;
   let clientWalletClient: WalletClient;
-  let tokenAddress: `0x${string}`;
+  let meurcAddress: `0x${string}`;
   const deployerAccount = privateKeyToAccount(ANVIL_DEPLOYER_PRIVATE_KEY);
   const clientAccount = privateKeyToAccount(ANVIL_CLIENT_PRIVATE_KEY);
 
@@ -258,7 +258,7 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
     if (!deployReceipt.contractAddress) {
       throw new Error("MockEURC deployment receipt did not return a contractAddress");
     }
-    tokenAddress = deployReceipt.contractAddress;
+    meurcAddress = deployReceipt.contractAddress;
   });
 
   afterAll(() => {
@@ -270,22 +270,22 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
   it("deploys MockEURC with 6 decimals, symbol mEURC, and 1,000 mEURC faucet amount", async () => {
     const [name, symbol, decimals, faucetAmount] = await Promise.all([
       publicClient.readContract({
-        address: tokenAddress,
+        address: meurcAddress,
         abi: mockEurcAbi,
         functionName: "name",
       }),
       publicClient.readContract({
-        address: tokenAddress,
+        address: meurcAddress,
         abi: mockEurcAbi,
         functionName: "symbol",
       }),
       publicClient.readContract({
-        address: tokenAddress,
+        address: meurcAddress,
         abi: mockEurcAbi,
         functionName: "decimals",
       }),
       publicClient.readContract({
-        address: tokenAddress,
+        address: meurcAddress,
         abi: mockEurcAbi,
         functionName: "FAUCET_AMOUNT",
       }),
@@ -300,7 +300,7 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
   it("mints 1,000.00 mEURC per faucet claim without cooldown and reads updated on-chain balance", async () => {
     const initialBalance = await readOnChainMeurcBalance({
       publicClient,
-      tokenAddress,
+      meurcAddress,
       account: clientAccount.address,
     });
     expect(initialBalance).toBe(0n);
@@ -310,7 +310,7 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
     const firstClaim = await claimOnChainMeurcFaucet({
       walletClient: clientWalletClient,
       publicClient,
-      tokenAddress,
+      meurcAddress,
       account: clientAccount,
     });
 
@@ -322,7 +322,7 @@ describe("MockEURC on-chain Faucet integration against ephemeral local Anvil", (
     const secondClaim = await claimOnChainMeurcFaucet({
       walletClient: clientWalletClient,
       publicClient,
-      tokenAddress,
+      meurcAddress,
       account: clientAccount,
     });
 

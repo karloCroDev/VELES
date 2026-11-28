@@ -44,40 +44,32 @@ export interface WalletViewState {
   targetSwitchLabel: string;
 }
 
+const DISCONNECTED_WALLET_VIEW_STATE: WalletViewState = {
+  status: "disconnected",
+  checksummedAddress: null,
+  shortAddress: "",
+  chainId: null,
+  chainName: "Not Connected",
+  networkBadgeLabel: "Not Connected",
+  isSupportedNetwork: false,
+  targetSwitchChainId: ANVIL_CHAIN_ID,
+  targetSwitchLabel: "Switch to Anvil",
+};
+
 export function deriveWalletViewState({
   address,
   isConnected,
   chainId,
 }: WalletViewStateInput): WalletViewState {
   if (!isConnected || !address) {
-    return {
-      status: "disconnected",
-      checksummedAddress: null,
-      shortAddress: "",
-      chainId: null,
-      chainName: "Not Connected",
-      networkBadgeLabel: "Not Connected",
-      isSupportedNetwork: false,
-      targetSwitchChainId: ANVIL_CHAIN_ID,
-      targetSwitchLabel: "Switch to Anvil",
-    };
+    return { ...DISCONNECTED_WALLET_VIEW_STATE };
   }
 
   let checksummedAddress: `0x${string}` | null = null;
   try {
     checksummedAddress = normalizeWalletAddress(address);
   } catch {
-    return {
-      status: "disconnected",
-      checksummedAddress: null,
-      shortAddress: "",
-      chainId: null,
-      chainName: "Not Connected",
-      networkBadgeLabel: "Not Connected",
-      isSupportedNetwork: false,
-      targetSwitchChainId: ANVIL_CHAIN_ID,
-      targetSwitchLabel: "Switch to Anvil",
-    };
+    return { ...DISCONNECTED_WALLET_VIEW_STATE };
   }
 
   const shortAddress = formatWalletAddress(checksummedAddress);

@@ -328,7 +328,7 @@ export default function HomePage() {
                 <InlineCode>31337</InlineCode>) or Sepolia (
                 <InlineCode>11155111</InlineCode>), verify a role-neutral
                 EIP-4361 SIWE <InlineCode>Session</InlineCode>, and mint{" "}
-                <strong>1,000.00 mEURC</strong> test tokens for{" "}
+                <strong>1,000.00 mEURC</strong> for{" "}
                 <strong>Client</strong> <strong>Job</strong> escrow.
               </p>
             </div>

@@ -30,13 +30,13 @@ import {
   getConfiguredMockEurcAddress,
   readOnChainMeurcBalance,
 } from "@/lib/meurc";
-
-const SUPPORTED_FAUCET_CHAIN_IDS = new Set<number>([31337, 11155111]);
+import { getChainMetadata, isSupportedChainId } from "@/lib/web3-config";
+import { getSessionAction } from "@/server/actions/auth";
 
 export interface MeurcFaucetCardProps {
   isSiweAuthenticated?: boolean;
   authenticatedAddress?: string | null;
-  tokenAddress?: `0x${string}`;
+  meurcAddress?: `0x${string}`;
 }
 
 export function canClaimMeurcFaucet(params: {
@@ -66,7 +66,7 @@ export function canClaimMeurcFaucet(params: {
     return { allowed: false, reason: "wallet_disconnected" };
   }
 
-  if (!chainId || !SUPPORTED_FAUCET_CHAIN_IDS.has(chainId)) {
+  if (!isSupportedChainId(chainId)) {
     return { allowed: false, reason: "unsupported_chain" };
   }
 
@@ -84,16 +84,17 @@ export function canClaimMeurcFaucet(params: {
 export function MeurcFaucetCard({
   isSiweAuthenticated: isSiweAuthenticatedProp,
   authenticatedAddress: authenticatedAddressProp,
-  tokenAddress: tokenAddressProp,
+  meurcAddress: meurcAddressProp,
 }: MeurcFaucetCardProps = {}) {
-  const { address, isConnected } = useAccount();
-  const chainId = useChainId();
+  const { address, isConnected, status, chainId: accountChainId } = useAccount();
+  const fallbackChainId = useChainId();
+  const activeChainId = isConnected ? accountChainId : fallbackChainId;
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
 
-  const resolvedTokenAddress = React.useMemo(
-    () => tokenAddressProp ?? getConfiguredMockEurcAddress(),
-    [tokenAddressProp]
+  const resolvedMeurcAddress = React.useMemo(
+    () => meurcAddressProp ?? getConfiguredMockEurcAddress(),
+    [meurcAddressProp]
   );
 
   const [fetchedSessionAddress, setFetchedSessionAddress] = React.useState<
@@ -123,26 +124,9 @@ export function MeurcFaucetCard({
 
     setIsCheckingSession(true);
     try {
-      const response = await fetch("/api/auth/session", {
-        method: "GET",
-        credentials: "include",
-        cache: "no-store",
-      });
-
-      if (!response.ok) {
-        setFetchedSessionAuthenticated(false);
-        setFetchedSessionAddress(null);
-        return;
-      }
-
-      const payload = (await response.json()) as {
-        authenticated?: boolean;
-        address?: string | null;
-        session?: { address?: string | null } | null;
-      };
-      const sessionAddr =
-        payload?.address ?? payload?.session?.address ?? null;
-      const isAuthed = Boolean(payload?.authenticated ?? sessionAddr);
+      const result = await getSessionAction();
+      const sessionAddr = result.session?.address ?? null;
+      const isAuthed = Boolean(result.authenticated && sessionAddr);
 
       setFetchedSessionAuthenticated(isAuthed);
       setFetchedSessionAddress(sessionAddr);
@@ -155,8 +139,11 @@ export function MeurcFaucetCard({
   }, [authenticatedAddressProp, isSiweAuthenticatedProp]);
 
   React.useEffect(() => {
+    if (status === "reconnecting" || status === "connecting") {
+      return;
+    }
     void refreshSiweSession();
-  }, [refreshSiweSession, address, chainId, isConnected]);
+  }, [refreshSiweSession, address, activeChainId, isConnected, status]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") {
@@ -194,7 +181,7 @@ export function MeurcFaucetCard({
     try {
       const currentBalance = await readOnChainMeurcBalance({
         publicClient,
-        tokenAddress: resolvedTokenAddress,
+        meurcAddress: resolvedMeurcAddress,
         account: address,
       });
       setBalance(currentBalance);
@@ -203,16 +190,16 @@ export function MeurcFaucetCard({
     } finally {
       setIsLoadingBalance(false);
     }
-  }, [address, isConnected, publicClient, resolvedTokenAddress]);
+  }, [address, isConnected, publicClient, resolvedMeurcAddress]);
 
   React.useEffect(() => {
     void refreshBalance();
-  }, [refreshBalance, chainId]);
+  }, [refreshBalance, activeChainId]);
 
   const gate = canClaimMeurcFaucet({
     isConnected,
     connectedAddress: address ?? null,
-    chainId,
+    chainId: activeChainId,
     isSiweAuthenticated: effectiveIsSiweAuthenticated,
     authenticatedAddress: effectiveAuthenticatedAddress,
   });
@@ -229,7 +216,7 @@ export function MeurcFaucetCard({
       const result = await claimOnChainMeurcFaucet({
         walletClient,
         publicClient,
-        tokenAddress: resolvedTokenAddress,
+        meurcAddress: resolvedMeurcAddress,
         account: address,
       });
       setLastTxHash(result.txHash);
@@ -248,14 +235,10 @@ export function MeurcFaucetCard({
   const formattedBalance =
     balance !== null ? formatMeurcDisplay(balance) : `0.00 ${MEURC_SYMBOL}`;
 
-  const networkLabel =
-    chainId === 31337
-      ? "Anvil (31337)"
-      : chainId === 11155111
-        ? "Sepolia (11155111)"
-        : chainId
-          ? `Chain ${chainId}`
-          : "Disconnected";
+  const chainMeta = getChainMetadata(activeChainId);
+  const networkLabel = activeChainId
+    ? `${chainMeta.name} (${activeChainId})`
+    : "Disconnected";
 
   return (
     <Card variant="product" className="flex flex-col justify-between">
@@ -316,7 +299,7 @@ export function MeurcFaucetCard({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-hairline-soft pt-3 text-[13px] text-body">
             <span>
-              Contract: <InlineCode>{resolvedTokenAddress}</InlineCode>
+              Contract: <InlineCode>{resolvedMeurcAddress}</InlineCode>
             </span>
             <span>
               Network: <InlineCode>{networkLabel}</InlineCode>

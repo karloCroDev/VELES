@@ -1,3 +1,4 @@
+import { SiweMessage } from "siwe";
 import { getAddress, http } from "viem";
 import { anvil, sepolia } from "viem/chains";
 import { createConfig } from "wagmi";
@@ -7,6 +8,10 @@ export const ANVIL_CHAIN_ID = anvil.id;
 export const SEPOLIA_CHAIN_ID = sepolia.id;
 export const SUPPORTED_CHAINS = [anvil, sepolia] as const;
 
+export const ANVIL_DEFAULT_RPC_URL = "http://127.0.0.1:8545";
+export const SEPOLIA_DEFAULT_RPC_URL =
+  "https://ethereum-sepolia-rpc.publicnode.com";
+
 export type SupportedChainId = typeof ANVIL_CHAIN_ID | typeof SEPOLIA_CHAIN_ID;
 
 export interface ChainMetadata {
@@ -15,6 +20,18 @@ export interface ChainMetadata {
   isSupported: boolean;
   rpcUrl: string | null;
   blockExplorerUrl: string | null;
+}
+
+export interface SiweMessageBuildResult {
+  domain: string;
+  address: `0x${string}`;
+  statement: string;
+  uri: string;
+  version: "1";
+  chainId: number;
+  nonce: string;
+  issuedAt: string;
+  message: string;
 }
 
 export function isSupportedChainId(
@@ -31,7 +48,7 @@ export function getChainMetadata(
       id: ANVIL_CHAIN_ID,
       name: "Anvil Local",
       isSupported: true,
-      rpcUrl: process.env.NEXT_PUBLIC_RPC_URL || "http://127.0.0.1:8545",
+      rpcUrl: process.env.NEXT_PUBLIC_RPC_URL || ANVIL_DEFAULT_RPC_URL,
       blockExplorerUrl: null,
     };
   }
@@ -41,7 +58,7 @@ export function getChainMetadata(
       id: SEPOLIA_CHAIN_ID,
       name: "Sepolia Testnet",
       isSupported: true,
-      rpcUrl: "https://ethereum-sepolia-rpc.publicnode.com",
+      rpcUrl: SEPOLIA_DEFAULT_RPC_URL,
       blockExplorerUrl: "https://sepolia.etherscan.io",
     };
   }
@@ -73,10 +90,48 @@ export function formatWalletAddress(
   }
 }
 
+export function buildSiweMessageParams(params: {
+  address: string;
+  chainId: number;
+  nonce: string;
+  domain?: string;
+  uri?: string;
+}): SiweMessageBuildResult {
+  const checksumAddress = normalizeWalletAddress(params.address);
+  const domain = params.domain || "localhost:3000";
+  const uri = params.uri || "http://localhost:3000";
+  const statement = "Sign in with Ethereum to VELES (ProcjenaLink).";
+  const version = "1" as const;
+  const issuedAt = new Date().toISOString();
+
+  const siweMessage = new SiweMessage({
+    domain,
+    address: checksumAddress,
+    statement,
+    uri,
+    version,
+    chainId: params.chainId,
+    nonce: params.nonce,
+    issuedAt,
+  });
+
+  return {
+    domain,
+    address: checksumAddress,
+    statement,
+    uri,
+    version,
+    chainId: params.chainId,
+    nonce: params.nonce,
+    issuedAt,
+    message: siweMessage.prepareMessage(),
+  };
+}
+
 export function createVelesWagmiConfig() {
   const anvilRpcUrl =
-    process.env.NEXT_PUBLIC_RPC_URL || "http://127.0.0.1:8545";
-  const sepoliaRpcUrl = "https://ethereum-sepolia-rpc.publicnode.com";
+    process.env.NEXT_PUBLIC_RPC_URL || ANVIL_DEFAULT_RPC_URL;
+  const sepoliaRpcUrl = SEPOLIA_DEFAULT_RPC_URL;
 
   return createConfig({
     chains: SUPPORTED_CHAINS,
