@@ -1,6 +1,6 @@
 // Regenerates contracts/test/fixtures/OwnershipProofFixture.sol: one real ownership proof for the
 // Foundry suite. Run after `pnpm build:circuits` whenever the circuit or trusted setup changes:
-//   node circuits/ownership-fixture.mjs
+//   node --import ./circuits/alias-hooks.mjs circuits/ownership-fixture.mjs
 import { writeFileSync } from "node:fs";
 import { buildEddsa } from "circomlibjs";
 import {
