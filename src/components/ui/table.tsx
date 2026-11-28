@@ -25,7 +25,7 @@ const TableHeader = React.forwardRef<
   <thead
     ref={ref}
     className={cn(
-      "bg-surface-soft/60 [&_tr]:border-b [&_tr]:border-hairline",
+      "bg-surface-doc [&_tr]:border-b [&_tr]:border-hairline-soft",
       className
     )}
     {...props}
@@ -82,7 +82,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-10 px-4 text-left align-middle text-[12px] font-bold uppercase leading-[1.33] text-ink [&:has([role=checkbox])]:pr-0",
+      "px-4 py-3 text-left align-middle type-caption-sm text-mute [&:has([role=checkbox])]:pr-0",
       className
     )}
     {...props}

@@ -116,13 +116,13 @@ export function AdminTable({
   return (
     <Table style={{ minWidth }} className="table-fixed">
       {caption ? <caption className="sr-only">{caption}</caption> : null}
-      <TableHeader className="bg-surface-doc [&_tr]:border-hairline-soft">
+      <TableHeader>
         <TableRow className="hover:bg-transparent">
           {columns.map((col) => (
             <TableHead
               key={col.key}
               style={col.width ? { width: col.width } : undefined}
-              className="h-auto px-0 py-3 type-caption-sm normal-case text-mute first:pl-4 last:pr-4 [&:not(:first-child)]:pl-3"
+              className="px-0 first:pl-4 last:pr-4 [&:not(:first-child)]:pl-3"
             >
               {col.label}
             </TableHead>
