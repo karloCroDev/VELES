@@ -8,67 +8,14 @@ import { MaterialIcon, SearchInput } from "@/components/ui";
 import { CategoryTile, StatusBadge, type StatusTone } from "@/components/domain";
 import { cn } from "@/lib/utils";
 import {
-  etherscanTxUrl,
-  shortHash,
   type CredentialStatus,
   type OwnershipCredential,
-  type StepState,
 } from "./data";
 
+// Shared Figma components (see src/components/domain).
+export { DetailRow, Step, Stepper, TxLink } from "@/components/domain";
+
 /* ------------------------------------------------------------------ Step (Figma 29:296) */
-
-export function Step({
-  index,
-  title,
-  description,
-  state,
-}: {
-  index: number;
-  title: React.ReactNode;
-  description?: React.ReactNode;
-  state: StepState;
-}) {
-  return (
-    <li className="flex w-full items-start gap-3" aria-current={state === "current" ? "step" : undefined}>
-      <span
-        className={cn(
-          "flex size-6 shrink-0 items-center justify-center rounded-full text-[12px] font-semibold leading-[1.33]",
-          state === "done" && "bg-accent-green text-on-dark",
-          state === "current" && "bg-ink text-surface-card",
-          state === "upcoming" && "border border-hairline bg-surface-card text-mute"
-        )}
-      >
-        {state === "done" ? (
-          <MaterialIcon name="check" size="xs" aria-label="Završeno" />
-        ) : (
-          index
-        )}
-      </span>
-      <div className={cn("flex min-w-0 flex-1 flex-col", state === "upcoming" && "text-mute")}>
-        <p className={cn("type-body-xs", state !== "upcoming" && "text-ink")}>{title}</p>
-        {description ? (
-          <p className={cn("type-caption-sm", state !== "upcoming" && "text-mute")}>{description}</p>
-        ) : null}
-      </div>
-    </li>
-  );
-}
-
-export function Stepper({
-  steps,
-  className,
-}: {
-  steps: { title: React.ReactNode; description?: React.ReactNode; state: StepState }[];
-  className?: string;
-}) {
-  return (
-    <ol className={cn("flex w-full flex-col gap-3", className)}>
-      {steps.map((step, i) => (
-        <Step key={i} index={i + 1} {...step} />
-      ))}
-    </ol>
-  );
-}
 
 /* ------------------------------------------------------------------ Wave Indicator (29:351) */
 
@@ -109,49 +56,10 @@ export function WaveIndicator({ current, note }: { current: 1 | 2 | 3; note?: Re
 
 /* ------------------------------------------------------------------ Tx Link (29:362) */
 
-export function TxLink({ hash, className }: { hash: string; className?: string }) {
-  return (
-    <a
-      href={etherscanTxUrl(hash)}
-      target="_blank"
-      rel="noreferrer"
-      title={hash}
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded-sm py-0.5 type-code-xs text-link-teal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)]",
-        className
-      )}
-    >
-      {shortHash(hash)}
-      <MaterialIcon name="open_in_new" size="sm" />
-      <span className="sr-only">(otvara Etherscan)</span>
-    </a>
-  );
-}
-
 /* ------------------------------------------------------------------ Rows, dividers, thumbs */
 
 export function Divider() {
   return <hr className="h-px w-full border-0 bg-hairline-soft" />;
-}
-
-/** Label / value row (Figma "row: …"): body label left, ink value right. */
-export function DetailRow({
-  label,
-  value,
-  strong,
-  className,
-}: {
-  label: React.ReactNode;
-  value: React.ReactNode;
-  strong?: boolean;
-  className?: string;
-}) {
-  return (
-    <div className={cn("flex w-full flex-wrap items-start gap-x-2 gap-y-0.5", className)}>
-      <dt className="min-w-0 flex-1 type-body-xs text-body">{label}</dt>
-      <dd className={cn("text-right text-ink", strong ? "type-body-sm-strong" : "type-body-xs")}>{value}</dd>
-    </div>
-  );
 }
 
 export function PhotoThumb({ label }: { label: string }) {

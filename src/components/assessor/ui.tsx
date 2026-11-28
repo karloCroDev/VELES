@@ -8,69 +8,13 @@
 import * as React from "react";
 import { Checkbox, Field, fieldHelperId, Input, MaterialIcon, SearchInput } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { SEPOLIA_TX_URL } from "./data";
+
+// Shared Figma components (see src/components/domain).
+export { DetailRow, FileRow, Step, Stepper, TxLink, type StepItem, type StepState } from "@/components/domain";
 
 /* ------------------------------------------------------------------ Step / Stepper */
 
-export type StepState = "done" | "current" | "upcoming";
-
-export interface StepItem {
-  title: string;
-  description: string;
-  state: StepState;
-}
-
-/** Figma "Step" (29:296): Done = green check, Current = ink, Upcoming = outlined. */
-export function Step({ index, title, description, state }: StepItem & { index: number }) {
-  return (
-    <li className="flex w-full items-start gap-3" aria-current={state === "current" ? "step" : undefined}>
-      <span
-        className={cn(
-          "flex size-6 shrink-0 items-center justify-center rounded-full type-caption-xs",
-          state === "done" && "bg-accent-green text-on-dark",
-          state === "current" && "bg-ink text-canvas",
-          state === "upcoming" && "border border-hairline bg-surface-card text-mute"
-        )}
-      >
-        {state === "done" ? <MaterialIcon name="check" size="xs" aria-label="Završeno" /> : index}
-      </span>
-      <div className={cn("flex min-w-0 flex-1 flex-col", state === "upcoming" && "text-mute")}>
-        <p className={cn("type-body-xs", state !== "upcoming" && "text-ink")}>{title}</p>
-        <p className={cn("type-caption-sm", state !== "upcoming" && "text-mute")}>{description}</p>
-      </div>
-    </li>
-  );
-}
-
-export function Stepper({ steps, className }: { steps: StepItem[]; className?: string }) {
-  return (
-    <ol className={cn("flex w-full flex-col gap-3", className)}>
-      {steps.map((step, i) => (
-        <Step key={step.title} index={i + 1} {...step} />
-      ))}
-    </ol>
-  );
-}
-
 /* ------------------------------------------------------------------ Detail row */
-
-/** Label (body) left, value (ink) right — Figma "row: …" frames. */
-export function DetailRow({
-  label,
-  value,
-  strong,
-}: {
-  label: React.ReactNode;
-  value: React.ReactNode;
-  strong?: boolean;
-}) {
-  return (
-    <div className="flex w-full flex-wrap items-start gap-x-2 gap-y-0.5 type-body-xs">
-      <dt className="min-w-0 flex-1 text-body">{label}</dt>
-      <dd className={cn("text-right text-ink", strong && "type-body-sm-strong")}>{value}</dd>
-    </div>
-  );
-}
 
 export function Divider() {
   return <div aria-hidden className="h-px w-full bg-hairline-soft" />;
@@ -78,64 +22,7 @@ export function Divider() {
 
 /* ------------------------------------------------------------------ Tx Link */
 
-/** Figma "Tx Link" (29:362): mono hash in link-teal + open_in_new. */
-export function TxLink({ hash, className }: { hash: string; className?: string }) {
-  return (
-    <a
-      href={`${SEPOLIA_TX_URL}${encodeURIComponent(hash)}`}
-      target="_blank"
-      rel="noreferrer"
-      className={cn(
-        "inline-flex items-center gap-1 py-0.5 type-code-xs text-link-teal underline-offset-4 hover:underline focus-visible:underline focus-visible:outline-none",
-        className
-      )}
-    >
-      {hash}
-      <MaterialIcon name="open_in_new" size="sm" />
-      <span className="sr-only">(otvara Sepolia Etherscan)</span>
-    </a>
-  );
-}
-
 /* ------------------------------------------------------------------ File row */
-
-/** Figma "file" row: description icon, name + meta, optional remove (close) button. */
-export function FileRow({
-  name,
-  meta,
-  onRemove,
-  className,
-}: {
-  name: string;
-  meta: React.ReactNode;
-  onRemove?: () => void;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "flex w-full items-center gap-3 rounded-md border border-hairline-soft bg-surface-doc px-4 py-3",
-        className
-      )}
-    >
-      <MaterialIcon name="description" size="sm" className="text-ink" />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <p className="truncate type-body-xs text-ink">{name}</p>
-        <p className="type-caption-sm text-mute">{meta}</p>
-      </div>
-      {onRemove ? (
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label={`Ukloni ${name}`}
-          className="flex size-8 cursor-pointer items-center justify-center rounded-md text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)]"
-        >
-          <MaterialIcon name="close" size="sm" />
-        </button>
-      ) : null}
-    </div>
-  );
-}
 
 /* ------------------------------------------------------------------ Dropzone */
 

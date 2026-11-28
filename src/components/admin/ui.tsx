@@ -18,8 +18,9 @@ import {
   TableRow,
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
-import { SEPOLIA_TX_URL } from "./data";
-import { shortAddress } from "./logic";
+
+// Shared Figma components (see src/components/domain).
+export { DetailRow, FileRow, TxLink } from "@/components/domain";
 
 /* ------------------------------------------------------------------ Search */
 
@@ -172,57 +173,6 @@ export function PersonCell({ name, email }: { name: string; email: string }) {
 }
 
 /* ------------------------------------------------------------------ Detail rows & files */
-
-/** Card key/value row: body label left, ink value right. */
-export function DetailRow({ label, value }: { label: React.ReactNode; value: React.ReactNode }) {
-  return (
-    <div className="flex w-full items-start gap-2 type-body-xs">
-      <dt className="min-w-0 flex-1 text-body">{label}</dt>
-      <dd className="max-w-[75%] text-right text-ink">{value}</dd>
-    </div>
-  );
-}
-
-/** Figma "Tx Link" (29:362): shortened hash in code/xs teal + open_in_new, to Sepolia Etherscan. */
-export function TxLink({ hash, className }: { hash: string; className?: string }) {
-  return (
-    <a
-      href={`${SEPOLIA_TX_URL}${hash}`}
-      target="_blank"
-      rel="noreferrer"
-      className={cn(
-        "inline-flex shrink-0 items-center gap-1 py-0.5 type-code-xs text-link-teal hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgba(59,130,246,0.5)]",
-        className
-      )}
-    >
-      {shortAddress(hash)}
-      <MaterialIcon name="open_in_new" size="sm" />
-      <span className="sr-only">(otvara Etherscan)</span>
-    </a>
-  );
-}
-
-/** Figma "file" row: description icon, name + meta, trailing slot. */
-export function FileRow({
-  name,
-  meta,
-  trailing,
-}: {
-  name: string;
-  meta: string;
-  trailing?: React.ReactNode;
-}) {
-  return (
-    <div className="flex w-full items-center gap-3 rounded-md border border-hairline-soft bg-surface-doc px-4 py-3">
-      <MaterialIcon name="description" size="sm" className="text-ink" />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate type-body-xs text-ink">{name}</span>
-        <span className="truncate type-caption-sm text-mute">{meta}</span>
-      </div>
-      {trailing}
-    </div>
-  );
-}
 
 /** Live status line for pending / success / error feedback after (stubbed) on-chain calls. */
 export function ActionStatus({
