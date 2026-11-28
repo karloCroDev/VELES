@@ -1,0 +1,21 @@
+{
+  "name": "veles",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.11.2",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @veles/backend --filter @veles/frontend dev",
+    "dev:backend": "pnpm --filter @veles/backend dev",
+    "dev:frontend": "pnpm --filter @veles/frontend dev",
+    "build": "pnpm --filter @veles/shared build && pnpm --filter @veles/backend build && pnpm --filter @veles/frontend build && pnpm build:contracts",
+    "build:contracts": "PATH=\"$HOME/.foundry/bin:$PATH\" forge build --root contracts",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm test:circuits && pnpm test:contracts && pnpm test:backend",
+    "test:circuits": "pnpm --filter @veles/circuits test",
+    "test:contracts": "PATH=\"$HOME/.foundry/bin:$PATH\" forge test --root contracts",
+    "test:backend": "pnpm --filter @veles/backend test"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
