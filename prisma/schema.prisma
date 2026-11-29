@@ -15,12 +15,21 @@ model Session {
   createdAt DateTime @default(now())
 }
 
+/// Approved Assessor: contact details for the Client after assignment, base location for the Matcher.
 model Assessor {
   id             String   @id @default(cuid())
   walletAddress  String   @unique
   commitmentHash String   @unique
-  latitude       Float?
-  longitude      Float?
+  name           String
+  email          String
+  phone          String
+  /// Base location as entered by the Assessor.
+  baseLocation   String
+  /// Geocoded base location for the Matcher's Haversine filter.
+  latitude       Float
+  longitude      Float
+  /// Certified asset category bitmask (bit i = `ASSET_CATEGORIES[i]`).
+  categories     Int
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 }
@@ -63,4 +72,42 @@ model OwnershipCredential {
   createdAt     DateTime  @default(now())
 
   @@index([clientAddress])
+}
+
+enum AssessorApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Assessor application reviewed by a Super Admin. Approval signs an Issuer Credential.
+model AssessorApplication {
+  id                 String                    @id @default(cuid())
+  walletAddress      String
+  name               String
+  email              String
+  phone              String
+  baseLocation       String
+  latitude           Float
+  longitude          Float
+  categories         Int
+  /// Licence number; only its Poseidon hash (`licenceHash`) enters the Credential. Never on chain.
+  licenceNumber      String
+  /// IPFS CID of the AES-256-GCM encrypted licence document (uploaded via `/api/ipfs`).
+  licenceCid         String
+  /// AES-256 key (base64) for the licence document. Shown only to Super Admins.
+  licenceKey         String
+  /// Poseidon(assessorSecret); the secret stays in the Assessor's browser.
+  assessorCommitment String
+  status             AssessorApplicationStatus @default(PENDING)
+  /// Signed `IssuedAssessorCredential` JSON (see src/lib/assessor-credential.ts), set on approval.
+  credential         Json?
+  rejectionReason    String?
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  @@index([walletAddress])
+  @@index([status])
 }
