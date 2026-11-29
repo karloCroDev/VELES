@@ -3,15 +3,7 @@
  * Replace with Server Actions / Prisma queries once the admin APIs exist.
  */
 import { ASSET_CATEGORIES } from "@/components/domain";
-import { type CriterionKind, type RegistryCategory, type WindowValues } from "./logic";
-
-/* ------------------------------------------------------------------ Platform settings */
-
-export const SAVED_PLATFORM_SETTINGS: { fee: string; treasury: string; windows: WindowValues } = {
-  fee: "10 %",
-  treasury: "0x5e21b0c4d6e8f0a2b4c6d8e0f2a4b6c8d0a7c0d4",
-  windows: { wave: "1 min", accept: "5 min", report: "3 min", autoRelease: "2 min" },
-};
+import { type CriterionKind, type RegistryCategory } from "./logic";
 
 /* ------------------------------------------------------------------ Registry (simulated) */
 

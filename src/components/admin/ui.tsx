@@ -174,7 +174,7 @@ export function PersonCell({ name, email }: { name: string; email: string }) {
 
 /* ------------------------------------------------------------------ Detail rows & files */
 
-/** Live status line for pending / success / error feedback after (stubbed) on-chain calls. */
+/** Live status line for pending / success / error feedback on admin actions and on-chain transactions. */
 export function ActionStatus({
   state,
   children,
@@ -184,10 +184,10 @@ export function ActionStatus({
 }) {
   const icon = state === "pending" ? "progress_activity" : state === "success" ? "check_circle" : "error";
   return (
-    <p
+    <div
       role="status"
       className={cn(
-        "flex items-center gap-2 type-caption-sm",
+        "flex flex-wrap items-center gap-2 type-caption-sm",
         state === "error" ? "text-accent-red" : "text-body"
       )}
     >
@@ -197,11 +197,6 @@ export function ActionStatus({
         className={cn(state === "pending" && "animate-spin", state === "success" && "text-accent-green")}
       />
       {children}
-    </p>
+    </div>
   );
-}
-
-/** Simulated transaction latency for stubbed on-chain calls. */
-export function simulateTransaction(ms = 900): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

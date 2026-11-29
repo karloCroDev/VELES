@@ -3,33 +3,47 @@ import { isAddress } from "viem";
 import {
   OWNERSHIP_CREDENTIALS,
   REGISTRY_CATEGORIES,
-  SAVED_PLATFORM_SETTINGS,
 } from "@/components/admin/data";
 import { toCsv } from "@/components/admin/csv";
 import {
+  SNARK_SCALAR_FIELD,
   TREASURY_ADDRESS_ERROR,
   WINDOW_PRESETS,
+  adminSettingsTxErrorMessage,
+  analyzeCategoryPrices,
   analyzePlatformSettings,
   assessorStatus,
   computeDisputeSplit,
   describeCriteria,
+  formatCategoryPriceInput,
+  formatDuration,
+  formatEddsaKeyHex,
   formatFeeBps,
   formatMeurc,
   matchWindowPreset,
   meurc,
+  parseCategoryPrice,
   parseCriterion,
   parseDuration,
+  parseEddsaCoordinate,
   parseFeePercent,
   parseHrDate,
+  sameEddsaKey,
   shortAddress,
   snapSplitPercent,
   validateAssetIdentifier,
+  validateEddsaKeyPair,
   validateExpiryDate,
   validateRevokeReason,
   validateTreasuryAddress,
 } from "@/components/admin/logic";
 
 const VALID = "0x5e21b0c4d6e8f0a2b4c6d8e0f2a4b6c8d0a7c0d4";
+const SAMPLE_PLATFORM_SETTINGS = {
+  fee: "10 %",
+  treasury: VALID,
+  windows: { ...WINDOW_PRESETS.demo },
+};
 
 describe("platform fee parsing", () => {
   it("accepts Figma-style percentages and returns basis points", () => {
@@ -65,6 +79,10 @@ describe("treasury address validation", () => {
       expect(validateTreasuryAddress(bad)).toEqual({ ok: false, error: TREASURY_ADDRESS_ERROR });
     }
   });
+
+  it("rejects the zero address", () => {
+    expect(validateTreasuryAddress("0x0000000000000000000000000000000000000000").ok).toBe(false);
+  });
 });
 
 describe("time windows", () => {
@@ -87,11 +105,44 @@ describe("time windows", () => {
     expect(matchWindowPreset({ ...WINDOW_PRESETS.production, accept: "1 dan" })).toBe("production");
     expect(matchWindowPreset({ ...WINDOW_PRESETS.demo, wave: "2 min" })).toBeNull();
   });
+
+  it("formats on-chain seconds into Croatian labels matching presets", () => {
+    expect(formatDuration(60)).toBe("1 min");
+    expect(formatDuration(120n)).toBe("2 min");
+    expect(formatDuration(180)).toBe("3 min");
+    expect(formatDuration(300n)).toBe("5 min");
+    expect(formatDuration(900)).toBe("15 min");
+    expect(formatDuration(86400n)).toBe("24 h");
+    expect(formatDuration(259200n)).toBe("72 h");
+    expect(formatDuration(432000)).toBe("5 dana");
+    expect(formatDuration(172800)).toBe("48 h");
+    expect(formatDuration(5400)).toBe("90 min");
+    expect(formatDuration(90)).toBe("90 s");
+    expect(formatDuration(21 * 86400)).toBe("21 dan");
+    expect(formatDuration(30 * 86400)).toBe("30 dana");
+
+    expect(
+      matchWindowPreset({
+        wave: formatDuration(60n),
+        accept: formatDuration(300n),
+        report: formatDuration(180n),
+        autoRelease: formatDuration(120n),
+      })
+    ).toBe("demo");
+    expect(
+      matchWindowPreset({
+        wave: formatDuration(900n),
+        accept: formatDuration(86400n),
+        report: formatDuration(432000n),
+        autoRelease: formatDuration(259200n),
+      })
+    ).toBe("production");
+  });
 });
 
 describe("settings form analysis", () => {
   it("is clean and not savable without changes", () => {
-    const a = analyzePlatformSettings(SAVED_PLATFORM_SETTINGS, SAVED_PLATFORM_SETTINGS);
+    const a = analyzePlatformSettings(SAMPLE_PLATFORM_SETTINGS, SAMPLE_PLATFORM_SETTINGS);
     expect(a.valid).toBe(true);
     expect(a.dirty).toBe(false);
     expect(a.canSave).toBe(false);
@@ -100,16 +151,16 @@ describe("settings form analysis", () => {
 
   it("treats equivalent values as unchanged", () => {
     const a = analyzePlatformSettings(
-      { ...SAVED_PLATFORM_SETTINGS, fee: "10", treasury: SAVED_PLATFORM_SETTINGS.treasury.toUpperCase().replace("0X", "0x") },
-      SAVED_PLATFORM_SETTINGS
+      { ...SAMPLE_PLATFORM_SETTINGS, fee: "10", treasury: SAMPLE_PLATFORM_SETTINGS.treasury.toUpperCase().replace("0X", "0x") },
+      SAMPLE_PLATFORM_SETTINGS
     );
     expect(a.dirty).toBe(false);
   });
 
   it("tracks dirty sections separately and allows saving valid changes", () => {
     const a = analyzePlatformSettings(
-      { ...SAVED_PLATFORM_SETTINGS, windows: { ...WINDOW_PRESETS.production } },
-      SAVED_PLATFORM_SETTINGS
+      { ...SAMPLE_PLATFORM_SETTINGS, windows: { ...WINDOW_PRESETS.production } },
+      SAMPLE_PLATFORM_SETTINGS
     );
     expect(a.windowsDirty).toBe(true);
     expect(a.feeDirty).toBe(false);
@@ -118,11 +169,112 @@ describe("settings form analysis", () => {
   });
 
   it("blocks saving when a field is invalid", () => {
-    const a = analyzePlatformSettings({ ...SAVED_PLATFORM_SETTINGS, treasury: "0x5e21b0…a7c0d4" }, SAVED_PLATFORM_SETTINGS);
+    const a = analyzePlatformSettings({ ...SAMPLE_PLATFORM_SETTINGS, treasury: "0x5e21b0…a7c0d4" }, SAMPLE_PLATFORM_SETTINGS);
     expect(a.errors.treasury).toBe(TREASURY_ADDRESS_ERROR);
     expect(a.feeDirty).toBe(true);
     expect(a.canSave).toBe(false);
     expect(a.disabledReason).toBe("Ispravite označena polja prije spremanja.");
+  });
+});
+
+describe("category price list", () => {
+  it("parses Croatian and decimal mEURC prices into 6-decimal bigint micro-units", () => {
+    expect(parseCategoryPrice("100")).toEqual({ ok: true, value: 100_000_000n });
+    expect(parseCategoryPrice("125,5")).toEqual({ ok: true, value: 125_500_000n });
+    expect(parseCategoryPrice("125.50 mEURC")).toEqual({ ok: true, value: 125_500_000n });
+    expect(parseCategoryPrice("1.200,25")).toEqual({ ok: true, value: 1_200_250_000n });
+    expect(parseCategoryPrice("0,000001")).toEqual({ ok: true, value: 1n });
+  });
+
+  it("rejects zero, negative, empty, non-numeric and >6-decimal prices", () => {
+    for (const bad of ["", "0", "0,00", "-10", "abc", "1,1234567"]) {
+      expect(parseCategoryPrice(bad).ok, bad).toBe(false);
+    }
+  });
+
+  it("formats bigint micro-units back into editable Croatian strings", () => {
+    expect(formatCategoryPriceInput(100_000_000n)).toBe("100");
+    expect(formatCategoryPriceInput(125_500_000n)).toBe("125,5");
+    expect(formatCategoryPriceInput(1_000_001n)).toBe("1,000001");
+  });
+
+  it("diffs only changed categories across all 14 asset categories", () => {
+    const saved: Record<number, bigint> = {};
+    const inputs: Record<number, string> = {};
+    for (let bit = 0; bit < 14; bit++) {
+      const price = bit === 0 ? 100_000_000n : bit === 2 ? 200_000_000n : bit < 7 ? 80_000_000n : 300_000_000n;
+      saved[bit] = price;
+      inputs[bit] = formatCategoryPriceInput(price);
+    }
+
+    const clean = analyzeCategoryPrices(inputs, saved);
+    expect(clean.valid).toBe(true);
+    expect(clean.dirty).toBe(false);
+    expect(clean.canSave).toBe(false);
+    expect(clean.changes).toEqual([]);
+
+    // Equivalent formatting ("100,00") is not dirty
+    const equiv = analyzeCategoryPrices({ ...inputs, 0: "100,00" }, saved);
+    expect(equiv.dirty).toBe(false);
+    expect(equiv.changes).toEqual([]);
+
+    // Modified rows are batched into changes in bit order
+    const edited = analyzeCategoryPrices({ ...inputs, 0: "150", 8: "350,5" }, saved);
+    expect(edited.valid).toBe(true);
+    expect(edited.dirty).toBe(true);
+    expect(edited.canSave).toBe(true);
+    expect(edited.changes).toEqual([
+      { category: 0, price: 150_000_000n },
+      { category: 8, price: 350_500_000n },
+    ]);
+
+    // Invalid row blocks saving
+    const invalid = analyzeCategoryPrices({ ...inputs, 3: "0" }, saved);
+    expect(invalid.valid).toBe(false);
+    expect(invalid.canSave).toBe(false);
+    expect(invalid.errors[3]).toBeTruthy();
+  });
+});
+
+describe("EdDSA public key validation and comparison", () => {
+  it("parses decimal and 0x-prefixed hex coordinates below SNARK_SCALAR_FIELD", () => {
+    expect(parseEddsaCoordinate("123456789")).toEqual({ ok: true, value: 123456789n });
+    expect(parseEddsaCoordinate("0x01ff")).toEqual({ ok: true, value: 511n });
+    expect(parseEddsaCoordinate((SNARK_SCALAR_FIELD - 1n).toString())).toEqual({
+      ok: true,
+      value: SNARK_SCALAR_FIELD - 1n,
+    });
+  });
+
+  it("rejects empty, malformed, negative and out-of-field coordinates", () => {
+    for (const bad of ["", "0x", "-1", "0xZZ", "12 34", SNARK_SCALAR_FIELD.toString(), (SNARK_SCALAR_FIELD + 1n).toString()]) {
+      expect(parseEddsaCoordinate(bad).ok, bad).toBe(false);
+    }
+  });
+
+  it("rejects (0, 0) key pairs and accepts non-zero valid pairs", () => {
+    const zero = validateEddsaKeyPair("0", "0x0");
+    expect(zero.valid).toBe(false);
+    expect(zero.errors.pair).toBeTruthy();
+
+    const valid = validateEddsaKeyPair("0x10", "42");
+    expect(valid).toEqual({ valid: true, ax: 16n, ay: 42n, errors: {} });
+  });
+
+  it("compares keys and formats 32-byte hex", () => {
+    expect(sameEddsaKey({ ax: 1n, ay: 2n }, { ax: 1n, ay: 2n })).toBe(true);
+    expect(sameEddsaKey({ ax: 1n, ay: 2n }, { ax: 1n, ay: 3n })).toBe(false);
+    expect(sameEddsaKey(null, { ax: 1n, ay: 2n })).toBe(false);
+    expect(formatEddsaKeyHex(255n)).toBe(`0x${"0".repeat(62)}ff`);
+  });
+
+  it("maps known admin contract reverts and wallet rejections to Croatian messages", () => {
+    expect(adminSettingsTxErrorMessage(new Error("reverted with custom error 'InvalidFeeBps()'"))).toMatch(/20 %/);
+    expect(adminSettingsTxErrorMessage(new Error("AccessControlUnauthorizedAccount"))).toMatch(/SUPER_ADMIN/);
+    expect(adminSettingsTxErrorMessage(new Error("InvalidWindow"))).toMatch(/1 min/);
+    expect(adminSettingsTxErrorMessage(new Error("InvalidRegistryPublicKey"))).toMatch(/BN254/);
+    expect(adminSettingsTxErrorMessage(new Error("ZeroTreasuryAddress"))).toMatch(/nulta/);
+    expect(adminSettingsTxErrorMessage(new Error("User rejected the request."))).toMatch(/otkazana/);
   });
 });
 
@@ -185,10 +337,7 @@ describe("dates, reasons and Registry inputs", () => {
 
 describe("fixtures", () => {
   it("use valid EVM addresses", () => {
-    const addresses = [
-      ...OWNERSHIP_CREDENTIALS.map((c) => c.clientAddress),
-      SAVED_PLATFORM_SETTINGS.treasury,
-    ];
+    const addresses = OWNERSHIP_CREDENTIALS.map((c) => c.clientAddress);
     for (const address of addresses) expect(isAddress(address, { strict: false }), address).toBe(true);
   });
 
