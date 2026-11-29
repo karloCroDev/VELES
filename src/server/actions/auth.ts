@@ -16,6 +16,7 @@ import {
   verifySessionToken,
   verifySiweAndCreateSession,
 } from "@/server/siwe-session";
+import { getViewerRoles, type ViewerRoles } from "@/server/viewer";
 
 export type { AuthenticatedSession };
 
@@ -167,4 +168,10 @@ export async function requireSessionAction(): Promise<
           : "Unauthorized: valid SIWE session required",
     };
   }
+}
+
+/** Roles of the signed-in wallet, for client-side routing hints (never for authorization). */
+export async function getViewerRolesAction(): Promise<ViewerRoles> {
+  const cookieStore = await cookies();
+  return getViewerRoles(cookieStore.get(SESSION_COOKIE_NAME)?.value ?? null);
 }

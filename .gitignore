@@ -33,3 +33,9 @@ public/circuits/*.zkey
 .DS_Store
 .claude/worktrees/
 .demo-credentials/
+.neon
+.env*.bak
+
+# Committed so Vercel (no circom) can serve browser proving artifacts
+!public/circuits/*.wasm
+!public/circuits/*.zkey

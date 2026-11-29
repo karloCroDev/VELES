@@ -131,7 +131,6 @@ fi
 FORGE_ARGS=(
   script
   script/Deploy.s.sol:DeployScript
-  --root contracts
   --rpc-url sepolia
   --private-key "$DEPLOYER_PRIVATE_KEY"
 )
@@ -139,7 +138,6 @@ FORGE_ARGS=(
 FORGE_DISPLAY=(
   script
   script/Deploy.s.sol:DeployScript
-  --root contracts
   --rpc-url sepolia
 )
 
@@ -152,8 +150,9 @@ if [[ "$DRY_RUN" == "false" ]]; then
   fi
 fi
 
-echo "Running: forge ${FORGE_DISPLAY[*]}"
-forge "${FORGE_ARGS[@]}"
+echo "Running (in contracts/): forge ${FORGE_DISPLAY[*]}"
+# Run from contracts/ so Etherscan verification resolves source paths against the Foundry root.
+(cd contracts && forge "${FORGE_ARGS[@]}")
 
 if [[ "$DRY_RUN" == "true" ]]; then
   echo ""

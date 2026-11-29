@@ -156,7 +156,7 @@ export const DEMO_ASSESSORS: readonly DemoAssessorProfile[] = [
     longitude: 14.4265,
     categories: bit(1) | bit(5) | bit(6) | bit(11) | bit(12),
     licenceNumber: "HR-PROC-RI-2026-006",
-    defaultAnvilPrivateKey: "0x2a871d0798f97d79848a01bc649387823ac40c7f57f1b8f5a60b0f1b61d14b06", // Anvil #9
+    defaultAnvilPrivateKey: "0x2a871d0798f97d79848a013d4936a73bf4cc922c825d33c1cf7073dff6d409c6", // Anvil #9
   },
 ] as const;
 

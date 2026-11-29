@@ -15,12 +15,14 @@ export function LandingHero() {
   return (
     <section className="mx-auto flex w-full max-w-[1440px] flex-col items-center gap-12 px-4 py-12 sm:px-8 sm:py-16 lg:flex-row lg:gap-20 lg:p-20">
       <div className="flex w-full min-w-0 flex-1 flex-col items-start gap-6">
-        <StatusBadge label="Sepolia testnet · hackathon demo" tone="info" />
-        <h1 className="type-display-xl">Procjena štete izravno od certificiranog procjenitelja</h1>
+        {/* <StatusBadge label="Sepolia testnet · hackathon demo" tone="info" /> */}
+        <h1 className="type-display-xl">
+          Procjena štete izravno od certificiranog procjenitelja
+        </h1>
         <p className="type-body-md text-body">
-          Objavite posao, a najbliži nezavisni procjenitelj ga prihvaća u nekoliko minuta. Vlasništvo
-          i certifikat dokazuju se zero-knowledge dokazom, a novac čeka u escrowu dok ne dobijete
-          izvještaj.
+          Objavite posao, a najbliži nezavisni procjenitelj ga prihvaća u
+          nekoliko minuta. Vlasništvo i certifikat dokazuju se zero-knowledge
+          dokazom, a novac čeka u escrowu dok ne dobijete izvještaj.
         </p>
         <div className="flex flex-wrap items-start gap-2">
           <Button asChild variant="secondary">
@@ -35,7 +37,10 @@ export function LandingHero() {
         </div>
         <ul className="flex flex-wrap items-start gap-x-6 gap-y-4">
           {HERO_FACTS.map((fact) => (
-            <li key={fact.value} className="flex flex-col gap-0.5 whitespace-nowrap">
+            <li
+              key={fact.value}
+              className="flex flex-col gap-0.5 whitespace-nowrap"
+            >
               <span className="type-heading-md">{fact.value}</span>
               <span className="type-caption-sm text-body">{fact.label}</span>
             </li>

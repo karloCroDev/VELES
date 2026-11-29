@@ -4,8 +4,11 @@ import { Button } from "@/components/ui";
 import { ConnectWalletButton } from "./connect-wallet-button";
 import { LANDING_NAV_LINKS, LANDING_ROUTES } from "./routes";
 
-/** Figma "primary nav" (44:2112): brand, section links, mEURC faucet link and MetaMask CTA. */
-export function LandingNav() {
+/**
+ * Figma "primary nav" (44:2112): brand, section links, mEURC faucet link and MetaMask CTA.
+ * `appHref` (signed-in wallets only) links straight to the app for the wallet's role.
+ */
+export function LandingNav({ appHref }: { appHref?: string }) {
   return (
     <header className="w-full border-b border-hairline-soft">
       <nav
@@ -28,6 +31,11 @@ export function LandingNav() {
         <Button asChild variant="tertiary" size="tertiary" className="hidden sm:inline-flex">
           <Link href={LANDING_ROUTES.meurcFaucet}>Preuzmi mEURC</Link>
         </Button>
+        {appHref ? (
+          <Button asChild variant="secondary">
+            <Link href={appHref}>Otvori aplikaciju</Link>
+          </Button>
+        ) : null}
         <ConnectWalletButton />
       </nav>
     </header>

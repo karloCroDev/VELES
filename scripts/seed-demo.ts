@@ -12,7 +12,7 @@
  *   pnpm demo:seed --out <dir>     Write JSON credential backups to <dir> (default: .demo-credentials)
  *   pnpm demo:seed --no-backups    Skip writing JSON credential backup files
  */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -22,7 +22,7 @@ const SRC_DIR = path.join(ROOT_DIR, "src");
 
 function resolveTsFile(basePath: string): string | null {
   for (const candidate of [basePath, `${basePath}.ts`, `${basePath}.tsx`, path.join(basePath, "index.ts")]) {
-    if (existsSync(candidate)) return pathToFileURL(candidate).href;
+    if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return pathToFileURL(candidate).href;
   }
   return null;
 }
@@ -160,7 +160,11 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+main().then(
+  // snarkjs leaves its per-core bn128 worker pool running, which keeps Node alive after proving.
+  () => process.exit(0),
+  (error: unknown) => {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+);

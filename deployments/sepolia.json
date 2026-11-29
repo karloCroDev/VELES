@@ -1,0 +1,14 @@
+{
+  "chainId": 11155111,
+  "network": "sepolia",
+  "deployedAt": "+058881-09-28T02:14:05.000Z",
+  "deployBlock": 12237232,
+  "deployer": "0xBE11984Ae97a9b76094f692951d3Ef777796Df68",
+  "contracts": {
+    "mockEurc": "0x8ccA061aA9b425AD6f268A7D8c4A7D49c1A305E3",
+    "ownershipCredentialVerifier": "0x294bff560a6513D29fd7bDe787b7C11172DA1C26",
+    "assessorCredentialVerifier": "0xFE76e86f8Fa94db6389d4D012deBA561b25598a0",
+    "assessorRegistry": "0x3B8b5B3f56931957Cd04cD923A0597C2552265F3",
+    "jobMarket": "0xfdAc1B3F3D80b7Ba07607bA0d70624033f6A23B6"
+  }
+}
