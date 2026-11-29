@@ -4,12 +4,19 @@ import { privateKeyToAccount } from "viem/accounts";
 import { Prisma, type JobWave } from "@prisma/client";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { assessorRegistryAbi } from "@/lib/assessor-registry";
-import { ACCEPT_WINDOW_SECONDS, PLATFORM_FEE_PERCENT, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import { jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import type { AssessorOffer } from "@/lib/matcher";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { sendEmail } from "@/server/adapters/resend";
 import { listEligibleAssessors } from "@/server/assessors";
-import { getAssessorRegistryAddress, getJobMarketAddress, getPublicClient } from "@/server/chain";
+import {
+  getAssessorRegistryAddress,
+  getJobMarketAddress,
+  getPublicClient,
+  readFeeBps,
+  readPlatformConfig,
+  readPlatformWindows,
+} from "@/server/chain";
 import { prisma } from "@/server/db";
 import { JobAccessDeniedError, JobNotFoundError } from "@/server/job-access";
 import { readAndSyncJob } from "@/server/jobs";
@@ -33,8 +40,18 @@ export async function resetJobWaves(tx: Prisma.TransactionClient, onChainJobId: 
   await tx.jobInvite.deleteMany({ where: { onChainJobId } });
 }
 
-function waveWindowMs(): number {
-  return Number(process.env.MATCHER_WAVE_WINDOW_SECONDS || 60) * 1000;
+function waveWindowOverrideMs(): number | null {
+  const raw = process.env.MATCHER_WAVE_WINDOW_SECONDS?.trim();
+  if (!raw) return null;
+  const seconds = Number(raw);
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : null;
+}
+
+async function resolveWaveWindowMs(onChainWaveWindow?: number): Promise<number> {
+  const override = waveWindowOverrideMs();
+  if (override !== null) return override;
+  const waveWindow = onChainWaveWindow ?? (await readPlatformWindows()).waveWindow;
+  return waveWindow * 1000;
 }
 
 function inviteTree(onChainJobId: number, addresses: string[]) {
@@ -65,11 +82,17 @@ async function publishWave(onChainJobId: number, inviteRoot: Hex, openToAll: boo
   return hash;
 }
 
-function netPayout(price: string): bigint {
-  return (BigInt(price) * BigInt(100 - PLATFORM_FEE_PERCENT)) / 100n;
+function netPayout(price: string, feeBps: number): bigint {
+  const gross = BigInt(price);
+  const fee = (gross * BigInt(feeBps)) / 10_000n;
+  return gross - fee;
 }
 
-function offerEmail(job: { onChainJobId: number; category: number; publicSummary: string; price: string }, distanceKm: number | null) {
+function offerEmail(
+  job: { onChainJobId: number; category: number; publicSummary: string; price: string },
+  distanceKm: number | null,
+  feeBps: number
+) {
   const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
   const category = ASSET_CATEGORIES[job.category].label;
   const distance = distanceKm === null ? "nepoznata" : `oko ${Math.round(distanceKm)} km`;
@@ -79,7 +102,7 @@ function offerEmail(job: { onChainJobId: number; category: number; publicSummary
       `Kategorija: ${category}`,
       `Opis štete: ${job.publicSummary}`,
       `Udaljenost: ${distance}`,
-      `Neto zarada: ${formatUnits(netPayout(job.price), MEURC_DECIMALS)} mEURC`,
+      `Neto zarada: ${formatUnits(netPayout(job.price, feeBps), MEURC_DECIMALS)} mEURC`,
       `Prihvati posao: ${appUrl}/assessor/offers?job=${job.onChainJobId}`,
     ].join("\n"),
   };
@@ -108,7 +131,7 @@ export async function advanceJobWaves(onChainJobId: number, now: Date = new Date
   if (
     status !== "OPEN" ||
     current >= LAST_WAVE ||
-    (latest && now.getTime() - latest.publishedAt.getTime() < waveWindowMs())
+    (latest && now.getTime() - latest.publishedAt.getTime() < (await resolveWaveWindowMs()))
   ) {
     return { wave: current, published: false, status };
   }
@@ -152,16 +175,19 @@ export async function advanceJobWaves(onChainJobId: number, now: Date = new Date
     skipDuplicates: true,
   });
 
-  for (const a of fresh) {
-    try {
-      await sendEmail({ to: a.email, ...offerEmail(job, a.distanceKm) });
-      await prisma.jobInvite.update({
-        where: { onChainJobId_assessorAddress: { onChainJobId, assessorAddress: a.address } },
-        data: { emailedAt: new Date() },
-      });
-    } catch (err) {
-      // A failed e-mail must not undo the published wave; the offer stays listed for the Assessor.
-      console.error(`Matcher e-mail to ${a.address} for Job ${onChainJobId} failed`, err);
+  if (fresh.length) {
+    const feeBps = await readFeeBps();
+    for (const a of fresh) {
+      try {
+        await sendEmail({ to: a.email, ...offerEmail(job, a.distanceKm, feeBps) });
+        await prisma.jobInvite.update({
+          where: { onChainJobId_assessorAddress: { onChainJobId, assessorAddress: a.address } },
+          data: { emailedAt: new Date() },
+        });
+      } catch (err) {
+        // A failed e-mail must not undo the published wave; the offer stays listed for the Assessor.
+        console.error(`Matcher e-mail to ${a.address} for Job ${onChainJobId} failed`, err);
+      }
     }
   }
   return { wave, published: true, status };
@@ -209,12 +235,20 @@ export async function listAssessorOffers(token: string | null | undefined, now: 
   const me = await prisma.assessor.findUnique({ where: { walletAddress: address } });
   if (!me) return [];
   const categories = ASSET_CATEGORIES.filter((c) => (me.categories & (1 << c.bit)) !== 0).map((c) => c.bit);
+  const nowSeconds = BigInt(Math.floor(now.getTime() / 1000));
+  const { feeBps, waveWindow, acceptWindow } = await readPlatformConfig();
   // Older Jobs are past `acceptDeadline`: they can only expire, so they are neither offered nor advanced.
   const jobs = await prisma.job.findMany({
     where: {
       status: "OPEN",
       category: { in: categories },
-      createdAt: { gt: new Date(now.getTime() - ACCEPT_WINDOW_SECONDS * 1000) },
+      OR: [
+        { acceptDeadline: { gt: nowSeconds } },
+        {
+          acceptDeadline: null,
+          createdAt: { gt: new Date(now.getTime() - acceptWindow * 1000) },
+        },
+      ],
     },
     orderBy: { createdAt: "desc" },
   });
@@ -222,7 +256,7 @@ export async function listAssessorOffers(token: string | null | undefined, now: 
   const waveRows = () => prisma.jobWave.findMany({ where: { onChainJobId: { in: ids } } });
 
   let latest = latestWaves(await waveRows());
-  const cutoff = now.getTime() - waveWindowMs();
+  const cutoff = now.getTime() - (await resolveWaveWindowMs(waveWindow));
   // shortcut: newest due Jobs first, so Jobs whose wave keeps failing cannot starve fresh ones; a busy market needs a queue.
   const due = jobs
     .filter((j) => {
@@ -259,7 +293,6 @@ export async function listAssessorOffers(token: string | null | undefined, now: 
 
   // Parallel chain reads: drop Jobs accepted or cancelled since the last sync, and read `acceptDeadline`.
   const onChain = await Promise.allSettled(offered.map((j) => readAndSyncJob(j.onChainJobId)));
-  const nowSeconds = BigInt(Math.floor(now.getTime() / 1000));
   return offered.flatMap((job, i) => {
     const read = onChain[i];
     if (read.status !== "fulfilled" || read.value.status !== "OPEN" || read.value.acceptDeadline <= nowSeconds) return [];
@@ -284,7 +317,7 @@ export async function listAssessorOffers(token: string | null | undefined, now: 
         categoryLabel: ASSET_CATEGORIES[job.category].label,
         publicSummary: job.publicSummary,
         distanceKm,
-        netPayout: netPayout(job.price).toString(),
+        netPayout: netPayout(job.price, feeBps).toString(),
         wave: wave.wave,
         openToAll: wave.openToAll,
         acceptDeadline: Number(read.value.acceptDeadline),

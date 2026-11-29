@@ -155,22 +155,24 @@ export function ReportDownload({ jobId, fileName }: { jobId: string; fileName: s
 }
 
 /**
- * Assessment Report decision while `now < reportSubmittedAt + AUTO_RELEASE_WINDOW`: `confirmJob` releases the escrow,
+ * Assessment Report decision while `now < reportSubmittedAt + autoReleaseWindow`: `confirmJob` releases the escrow,
  * `openDispute` (+ reason via `recordDisputeReasonAction`) hands it to the Super Admin. Afterwards only an auto-release note.
  */
 export function ReportDecision({
   jobId,
   submittedAt,
   payoutLabel,
+  autoReleaseWindow = AUTO_RELEASE_WINDOW_SECONDS,
 }: {
   jobId: string;
   submittedAt: number;
   payoutLabel: string;
+  autoReleaseWindow?: number;
 }) {
   const router = useRouter();
   const call = useClientJobMarketCall(jobId);
-  const now = useNowSeconds(submittedAt + AUTO_RELEASE_WINDOW_SECONDS);
-  const { open, secondsLeft } = reportDecisionWindow(submittedAt, now);
+  const now = useNowSeconds(submittedAt + autoReleaseWindow);
+  const { open, secondsLeft } = reportDecisionWindow(submittedAt, now, autoReleaseWindow);
   const [pending, setPending] = React.useState<"confirm" | "dispute" | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [disputeOpen, setDisputeOpen] = React.useState(false);

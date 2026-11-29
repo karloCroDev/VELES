@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANVIL_CHAIN_ID,
   SEPOLIA_CHAIN_ID,
@@ -68,9 +68,38 @@ describe("web3-config chain validation and metadata", () => {
     expect(formatWalletAddress("not-an-address")).toBe("");
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("configures wagmi with Anvil (31337) and Sepolia (11155111) chains", () => {
     const config = createVelesWagmiConfig();
     expect(config.chains.map((chain) => chain.id)).toEqual([31337, 11155111]);
+  });
+
+  it("uses NEXT_PUBLIC_SEPOLIA_RPC_URL for Sepolia metadata and wagmi transport", () => {
+    vi.stubEnv("NEXT_PUBLIC_SEPOLIA_RPC_URL", "https://sepolia.alchemy.test/v2/key");
+    vi.stubEnv("NEXT_PUBLIC_RPC_URL", "http://127.0.0.1:9545");
+
+    expect(getChainMetadata(SEPOLIA_CHAIN_ID).rpcUrl).toBe("https://sepolia.alchemy.test/v2/key");
+    expect(getChainMetadata(ANVIL_CHAIN_ID).rpcUrl).toBe("http://127.0.0.1:9545");
+
+    const config = createVelesWagmiConfig();
+    expect(config.getClient({ chainId: SEPOLIA_CHAIN_ID }).transport.url).toBe("https://sepolia.alchemy.test/v2/key");
+    expect(config.getClient({ chainId: ANVIL_CHAIN_ID }).transport.url).toBe("http://127.0.0.1:9545");
+  });
+
+  it("falls back to NEXT_PUBLIC_RPC_URL for Sepolia when NEXT_PUBLIC_CHAIN_ID is 11155111", () => {
+    vi.stubEnv("NEXT_PUBLIC_SEPOLIA_RPC_URL", "");
+    vi.stubEnv("NEXT_PUBLIC_CHAIN_ID", String(SEPOLIA_CHAIN_ID));
+    vi.stubEnv("NEXT_PUBLIC_RPC_URL", "https://sepolia.infura.test/v3/project");
+
+    expect(getChainMetadata(SEPOLIA_CHAIN_ID).rpcUrl).toBe("https://sepolia.infura.test/v3/project");
+    expect(getChainMetadata(ANVIL_CHAIN_ID).rpcUrl).toBe("http://127.0.0.1:8545");
+
+    const config = createVelesWagmiConfig();
+    expect(config.getClient({ chainId: SEPOLIA_CHAIN_ID }).transport.url).toBe("https://sepolia.infura.test/v3/project");
+    expect(config.getClient({ chainId: ANVIL_CHAIN_ID }).transport.url).toBe("http://127.0.0.1:8545");
   });
 });
 

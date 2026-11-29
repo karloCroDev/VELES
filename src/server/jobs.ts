@@ -7,7 +7,7 @@ import { ASSIGNED_STATUSES, JOB_STATUSES, jobMarketAbi, type JobStatus } from "@
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { formatHrDate } from "@/lib/utils";
 import { geocode } from "@/server/adapters/nominatim";
-import { getJobMarketAddress, getPublicClient, readFeeBps } from "@/server/chain";
+import { getJobMarketAddress, getPublicClient, readFeeBps, readPlatformConfig } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { JobAccessDeniedError, JobNotFoundError } from "@/server/job-access";
 import { advanceJobWaves, resetJobWaves } from "@/server/matcher";
@@ -209,11 +209,30 @@ const EVENT_KINDS = {
 } as const;
 const COMPLETING = ["confirmJob", "claimAutoRelease", "resolveDispute"] as const;
 
+function parseDeployBlock(): bigint | undefined {
+  const raw = process.env.JOB_MARKET_DEPLOY_BLOCK?.trim();
+  return raw && /^\d+$/.test(raw) ? BigInt(raw) : undefined;
+}
+
+async function resolveJobEventsFromBlock(
+  client: ReturnType<typeof getPublicClient>,
+  postTxHash?: `0x${string}`
+): Promise<bigint> {
+  const deployBlock = parseDeployBlock();
+  if (postTxHash) {
+    const receipt = await client.getTransactionReceipt({ hash: postTxHash }).catch(() => null);
+    if (receipt?.blockNumber !== undefined) {
+      return deployBlock !== undefined && deployBlock > receipt.blockNumber ? deployBlock : receipt.blockNumber;
+    }
+  }
+  return deployBlock ?? 0n;
+}
+
 /** The Job's `JobMarket` events in chain order; `JobCompleted` is labelled by the function its transaction called. */
-async function readClientJobEvents(onChainJobId: number): Promise<ClientJobEvent[]> {
+async function readClientJobEvents(onChainJobId: number, postTxHash?: `0x${string}`): Promise<ClientJobEvent[]> {
   const client = getPublicClient();
-  // shortcut: scans every JobMarket log from block 0 per page view; index events (or bound fromBlock) on a public chain.
-  const logs = await client.getContractEvents({ address: getJobMarketAddress(), abi: jobMarketAbi, fromBlock: 0n });
+  const fromBlock = await resolveJobEventsFromBlock(client, postTxHash);
+  const logs = await client.getContractEvents({ address: getJobMarketAddress(), abi: jobMarketAbi, fromBlock });
   const events: ClientJobEvent[] = [];
   for (const log of logs) {
     const args = log.args as { jobId?: bigint; assessorPayout?: bigint; fee?: bigint; clientRefund?: bigint };
@@ -289,7 +308,7 @@ export async function findClientJob(token: string | null | undefined, jobId: str
   const onChain = await readAndSyncJob(onChainJobId);
   const job = await prisma.job.findUniqueOrThrow({ where: { onChainJobId } });
   // An RPC log-range failure must not hide the Job; it falls back to the postJob step.
-  const events = await readClientJobEvents(onChainJobId).catch((err) => {
+  const events = await readClientJobEvents(onChainJobId, job.txHash as `0x${string}`).catch((err) => {
     console.error(`Reading JobMarket events for Job ${onChainJobId} failed`, err);
     return undefined;
   });
@@ -299,17 +318,19 @@ export async function findClientJob(token: string | null | undefined, jobId: str
     matching?.wave ??
     (await prisma.jobWave.findFirst({ where: { onChainJobId }, orderBy: { wave: "desc" } }))?.wave ??
     0;
+  const { feeBps, autoReleaseWindow } = await readPlatformConfig();
   return {
-    ...toClientJob(job, await readFeeBps(), events),
+    ...toClientJob(job, feeBps, events),
+    autoReleaseWindow,
     wave,
     acceptDeadline: Number(onChain.acceptDeadline),
     reportDeadline: onChain.status === "ASSIGNED" ? Number(onChain.reportDeadline) : undefined,
     report:
-      submittedAt > 0 && reportTx
+      submittedAt > 0
         ? {
             fileName: `Izvjestaj_procjene_${jobId}.pdf`,
             meta: `Predano ${formatHrDate(new Date(submittedAt * 1000))}`,
-            txHash: reportTx,
+            ...(reportTx ? { txHash: reportTx } : {}),
             submittedAt,
           }
         : undefined,

@@ -357,9 +357,13 @@ export function deadlineState(deadline: number, nowSeconds: number) {
   return { passed: nowSeconds >= deadline, secondsLeft: Math.max(0, deadline - nowSeconds) };
 }
 
-/** `confirmJob`/`openDispute` window: open while `now < reportSubmittedAt + AUTO_RELEASE_WINDOW`, then auto-release. */
-export function reportDecisionWindow(reportSubmittedAt: number, nowSeconds: number) {
-  const { passed, secondsLeft } = deadlineState(reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS, nowSeconds);
+/** `confirmJob`/`openDispute` window: open while `now < reportSubmittedAt + autoReleaseWindow`, then auto-release. */
+export function reportDecisionWindow(
+  reportSubmittedAt: number,
+  nowSeconds: number,
+  autoReleaseWindowSeconds: number = AUTO_RELEASE_WINDOW_SECONDS
+) {
+  const { passed, secondsLeft } = deadlineState(reportSubmittedAt + autoReleaseWindowSeconds, nowSeconds);
   return { open: !passed, secondsLeft };
 }
 

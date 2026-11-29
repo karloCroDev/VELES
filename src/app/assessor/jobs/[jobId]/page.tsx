@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { formatUnits } from "viem";
 import { PageContent, TopBar } from "@/components/shell";
 import { Button } from "@/components/ui";
 import { ASSET_CATEGORIES, PageHeader, SectionCard, StatusBadge } from "@/components/domain";
 import { DecryptedJobDescription } from "@/components/assessor/job-description";
-import { formatMeurc, splitPayout, PLATFORM_FEE_PERCENT } from "@/components/assessor/logic";
+import { escrowPayout, formatMeurc } from "@/components/assessor/logic";
 import { DetailRow, Divider } from "@/components/assessor/ui";
-import { MEURC_DECIMALS } from "@/lib/meurc";
+import { readFeeBps } from "@/server/chain";
 import { getJobSecrets } from "@/server/job-access";
 import { sessionToken } from "@/server/siwe-session";
 
@@ -39,7 +38,8 @@ export default async function AssessorJobPage({ params }: Params) {
   if (!job) notFound();
 
   const category = ASSET_CATEGORIES[job.category];
-  const { gross, fee, net } = splitPayout(Number(formatUnits(BigInt(job.price), MEURC_DECIMALS)));
+  const feeBps = await readFeeBps();
+  const { gross, fee, net } = escrowPayout(job.price, feeBps);
 
   return (
     <>
@@ -83,7 +83,7 @@ export default async function AssessorJobPage({ params }: Params) {
             <SectionCard title="Isplata">
               <dl className="flex w-full flex-col gap-4">
                 <DetailRow label="Iznos posla" value={formatMeurc(gross)} />
-                <DetailRow label={`Naknada platforme (${PLATFORM_FEE_PERCENT}%)`} value={`−${formatMeurc(fee)}`} />
+                <DetailRow label={`Naknada platforme (${(feeBps / 100).toLocaleString("hr-HR")}%)`} value={`−${formatMeurc(fee)}`} />
                 <Divider />
                 <DetailRow label="Dobivate" value={formatMeurc(net)} strong />
               </dl>

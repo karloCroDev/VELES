@@ -16,9 +16,9 @@ import { ASSESSOR_CATEGORIES, type Payout } from "./data";
 
 export { PLATFORM_FEE_PERCENT };
 
-export function splitPayout(grossMeurc: number) {
-  const fee = Math.round((grossMeurc * PLATFORM_FEE_PERCENT) / 100);
-  return { gross: grossMeurc, fee, net: grossMeurc - fee };
+export function splitPayout(grossMeurc: number, feeBps: number = PLATFORM_FEE_PERCENT * 100) {
+  const fee = Math.round(((grossMeurc * feeBps) / 10_000) * 1e6) / 1e6;
+  return { gross: grossMeurc, fee, net: Math.round((grossMeurc - fee) * 1e6) / 1e6 };
 }
 
 /** On-chain split of an escrowed price (mEURC base units): fee = price × feeBps / 10 000 floored, as `JobMarket._complete`. */
@@ -296,18 +296,19 @@ export type ReportPhase = "submit" | "missed" | "awaitingClient" | "claimable" |
 /**
  * Where the Assessor stands on the report page (unix seconds). Mirrors JobMarket: the
  * `reportDeadline` second is closed for `submitReport`, and `claimAutoRelease` opens at
- * `reportSubmittedAt + AUTO_RELEASE_WINDOW`.
+ * `reportSubmittedAt + autoReleaseWindow`.
  */
 export function reportPhase(
   job: { status: JobStatus; reportDeadline: number; reportSubmittedAt: number },
-  nowSeconds: number
+  nowSeconds: number,
+  autoReleaseWindowSeconds: number = AUTO_RELEASE_WINDOW_SECONDS
 ): { phase: ReportPhase; secondsLeft: number } {
   if (job.status === "ASSIGNED") {
     const left = job.reportDeadline - nowSeconds;
     return left > 0 ? { phase: "submit", secondsLeft: left } : { phase: "missed", secondsLeft: 0 };
   }
   if (job.status === "REPORT_SUBMITTED") {
-    const left = job.reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS - nowSeconds;
+    const left = job.reportSubmittedAt + autoReleaseWindowSeconds - nowSeconds;
     return left > 0 ? { phase: "awaitingClient", secondsLeft: left } : { phase: "claimable", secondsLeft: 0 };
   }
   if (job.status === "COMPLETED") return { phase: "completed", secondsLeft: 0 };

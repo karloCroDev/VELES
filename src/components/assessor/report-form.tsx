@@ -27,6 +27,8 @@ export interface ReportJob {
   reportDeadline: number;
   reportSubmittedAt: number;
   reportCid: string;
+  /** On-chain `JobMarket.autoReleaseWindow` (seconds); defaults to demo window when omitted. */
+  autoReleaseWindow?: number;
 }
 
 /** localStorage: a sent `submitReport` hash and its key, kept until the server records the key. */
@@ -66,15 +68,16 @@ export function AssessmentReportCard({ job }: { job: ReportJob }) {
   const [state, setState] = React.useState<SubmitState>("idle");
   const [txHash, setTxHash] = React.useState<string | null>(null);
   const [unsaved, setUnsaved] = React.useState<{ txHash: string; key: string } | null>(null);
+  const autoReleaseWindow = job.autoReleaseWindow ?? AUTO_RELEASE_WINDOW_SECONDS;
   // Ticks through the "submit" and "awaitingClient" countdowns of `reportPhase`.
   const now = useNowSeconds(
     job.status === "ASSIGNED"
       ? job.reportDeadline
       : job.status === "REPORT_SUBMITTED"
-        ? job.reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS
+        ? job.reportSubmittedAt + autoReleaseWindow
         : 0
   );
-  const { phase, secondsLeft } = reportPhase(job, now);
+  const { phase, secondsLeft } = reportPhase(job, now, autoReleaseWindow);
 
   const saveReport = React.useCallback(
     async (pending: { txHash: string; key: string }) => {
