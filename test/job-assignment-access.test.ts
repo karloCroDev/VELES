@@ -19,7 +19,7 @@ import { assessorCommitment, generateAssessorSecret, proveAssessorCredential } f
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
 import { jobMarketAbi } from "@/lib/job-market";
 import { mockEurcAbi } from "@/lib/meurc";
-import { foundryArtifact, startAnvil } from "./helpers/anvil";
+import { foundryArtifact, offsetJobIds, startAnvil } from "./helpers/anvil";
 
 vi.mock("@/server/adapters/nominatim", () => ({
   geocode: vi.fn(async () => ({ lat: 45.8128, lon: 15.9452 })),
@@ -153,6 +153,7 @@ beforeAll(async () => {
     BigInt(registryKey.ay),
     SUPER_ADMIN.address,
   ]);
+  await offsetJobIds(anvil, jobMarket);
   const { abi } = foundryArtifact("JobMarket");
   const matcherRole = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "MATCHER" });
   // The Super Admin account acts as Matcher here so the suite does not depend on the Matcher (#18).

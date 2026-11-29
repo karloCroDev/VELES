@@ -15,7 +15,7 @@ import { assessorCommitment, generateAssessorSecret, hashLicence, proveAssessorC
 import { assessorRegistryAbi } from "@/lib/assessor-registry";
 import { jobMarketAbi } from "@/lib/job-market";
 import { mockEurcAbi } from "@/lib/meurc";
-import { foundryArtifact, startAnvil } from "./helpers/anvil";
+import { foundryArtifact, offsetJobIds, startAnvil } from "./helpers/anvil";
 
 // Stub external services at the adapter seam only.
 const sent: { to: string; subject: string; text: string }[] = [];
@@ -207,6 +207,7 @@ beforeAll(async () => {
     BigInt(registryKey.ay),
     SUPER_ADMIN.address,
   ]);
+  await offsetJobIds(anvil, jobMarket);
   const { abi } = foundryArtifact("JobMarket");
   const matcherRole = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "MATCHER" });
   await send(SUPER_ADMIN, { address: jobMarket, abi, functionName: "grantRole", args: [matcherRole, MATCHER.address] });

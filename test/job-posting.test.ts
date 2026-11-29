@@ -23,7 +23,7 @@ import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential"
 import { decryptJobPayload, encryptJobPayload } from "@/lib/job-encryption";
 import { jobMarketAbi } from "@/lib/job-market";
 import { mockEurcAbi } from "@/lib/meurc";
-import { foundryArtifact, startAnvil } from "./helpers/anvil";
+import { foundryArtifact, offsetJobIds, startAnvil } from "./helpers/anvil";
 
 // Stub external services at the adapter seam only.
 const pinned = new Map<string, Uint8Array>();
@@ -99,6 +99,7 @@ beforeAll(async () => {
     BigInt(registry.ay),
     SUPER_ADMIN.address,
   ]);
+  await offsetJobIds(anvil, jobMarket);
 
   vi.stubEnv("CHAIN_ID", "31337");
   vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);
