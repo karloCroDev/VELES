@@ -212,7 +212,7 @@ describe("Assessor offers from the Matcher", () => {
     expect(acceptJobErrorMessage(revert("AcceptWindowClosed")).message).toBe("Rok za prihvaćanje ovog posla je istekao.");
     expect(acceptJobErrorMessage(revert("NotInvited")).message).toBe("Još niste pozvani u trenutnom valu.");
     expect(acceptJobErrorMessage(revert("NotEligibleAssessor")).message).toBe(
-      "Vaš certifikat ne pokriva ovu kategoriju ili je opozvan."
+      "Vaša vjerodajnica ne pokriva ovu kategoriju ili je opozvana."
     );
     expect(acceptJobErrorMessage(new Error("User rejected the request."))).toEqual({
       takenByOther: false,

@@ -73,7 +73,7 @@ export default async function AssessorRegisterPage() {
           }
           description={
             p.status === "APPROVED"
-              ? "Super admin je provjerio vaše dokumente i potpisao certifikat. Generirajte ZK dokaz da biste ušli u pool procjenitelja."
+              ? "Super admin je provjerio vaše dokumente i potpisao vjerodajnicu. Generirajte ZK dokaz da biste ušli u pool procjenitelja."
               : p.status === "PENDING"
                 ? "Super admin još pregledava vaše dokumente. Registracija postaje dostupna nakon odobrenja."
                 : `Prijava je odbijena${p.rejectionReason ? `: ${p.rejectionReason}` : "."} Možete poslati novu prijavu.`

@@ -348,7 +348,7 @@ const ACCEPT_JOB_REVERTS: Record<string, string> = {
   JobNotOpen: "Drugi procjenitelj potvrdio je transakciju prije vas. Iznos vam nije naplaćen, platili ste samo gas.",
   AcceptWindowClosed: "Rok za prihvaćanje ovog posla je istekao.",
   NotInvited: "Još niste pozvani u trenutnom valu.",
-  NotEligibleAssessor: "Vaš certifikat ne pokriva ovu kategoriju ili je opozvan.",
+  NotEligibleAssessor: "Vaša vjerodajnica ne pokriva ovu kategoriju ili je opozvana.",
 };
 
 /** Maps a decoded `JobMarket.acceptJob` revert (by error name in the viem message) to Croatian copy. */

@@ -127,7 +127,7 @@ describe("Client Job matching, contact and expiry", () => {
       current: 2,
       note: "Pozvani su procjenitelji do 50 km. Prvi koji prihvati dobiva posao.",
     });
-    expect(matchingProgress(3).note).toBe("Posao je otvoren svim procjeniteljima s certifikatom za ovu kategoriju.");
+    expect(matchingProgress(3).note).toBe("Posao je otvoren svim procjeniteljima s vjerodajnicom za ovu kategoriju.");
   });
 
   it("allows expireJob only from the acceptDeadline on", () => {

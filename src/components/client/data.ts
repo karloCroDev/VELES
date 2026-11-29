@@ -419,7 +419,7 @@ const WAVE_NOTES = [
   "Matcher još nije objavio prvi val.",
   "Pozvani su procjenitelji do 20 km. Prvi koji prihvati dobiva posao.",
   "Pozvani su procjenitelji do 50 km. Prvi koji prihvati dobiva posao.",
-  "Posao je otvoren svim procjeniteljima s certifikatom za ovu kategoriju.",
+  "Posao je otvoren svim procjeniteljima s vjerodajnicom za ovu kategoriju.",
 ] as const;
 
 /** Wave Indicator props for the latest published Matcher wave (0 = none yet). */

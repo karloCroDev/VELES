@@ -51,7 +51,7 @@ const COLUMNS = [
   { key: "completed", label: "Završeno", width: 102 },
   { key: "disputes", label: "Sporovi", width: 92 },
   { key: "missed", label: "Propušteno", width: 112 },
-  { key: "expiry", label: "Certifikat do", width: 132 },
+  { key: "expiry", label: "Vjerodajnica do", width: 132 },
   { key: "status", label: "Status", width: 142 },
   { key: "action", label: "Akcija", width: 112 },
 ];
@@ -90,7 +90,7 @@ export function AssessorsView() {
   const exportList = () =>
     downloadCsv(
       `procjenitelji-${tab}.csv`,
-      ["Procjenitelj", "E-mail", "Kategorije", "Završeno", "Sporovi", "Propušteno", "Certifikat do", "Status"],
+      ["Procjenitelj", "E-mail", "Kategorije", "Završeno", "Sporovi", "Propušteno", "Vjerodajnica do", "Status"],
       visible.map((a) => [
         a.name,
         a.email,
@@ -277,7 +277,7 @@ function RevokeCredentialDialog({
         <DialogContent hideClose className="max-w-[calc(100vw-32px)] gap-4 rounded-lg sm:max-w-[520px]">
           <form onSubmit={confirm} className="flex flex-col gap-4" noValidate>
             <DialogHeader className="gap-1 space-y-0 pr-6">
-              <DialogTitle className="type-heading-md">Opozvati certifikat za: {assessor.name}?</DialogTitle>
+              <DialogTitle className="type-heading-md">Opozvati vjerodajnicu za: {assessor.name}?</DialogTitle>
               <p className="type-caption-sm text-mute">adresa {shortAddress(assessor.walletAddress)}</p>
             </DialogHeader>
             <DialogDescription className="type-body-sm text-body">

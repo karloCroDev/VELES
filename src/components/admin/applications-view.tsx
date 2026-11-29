@@ -286,7 +286,7 @@ export function ApplicationsView() {
                     </div>
                     {busy ? (
                       <ActionStatus state="pending">
-                        {decision?.kind === "approve" ? "Issuer potpisuje certifikat…" : "Spremanje odluke…"}
+                        {decision?.kind === "approve" ? "Issuer potpisuje vjerodajnicu…" : "Spremanje odluke…"}
                       </ActionStatus>
                     ) : null}
                   </>
@@ -298,7 +298,7 @@ export function ApplicationsView() {
                     {decision?.id === selected.id && decision.state === "success" ? (
                       <ActionStatus state="success">
                         {decision.kind === "approve"
-                          ? `Certifikat potpisan, vrijedi do ${expiry}. Procjenitelj se sada može registrirati.`
+                          ? `Vjerodajnica potpisana, vrijedi do ${expiry}. Procjenitelj se sada može registrirati.`
                           : "Zahtjev je odbijen."}
                       </ActionStatus>
                     ) : null}

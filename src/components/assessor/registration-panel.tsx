@@ -108,7 +108,7 @@ export function RegistrationPanel({
   };
 
   const onRegister = async () => {
-    if (!credential) return setError("Certifikat još nije potpisan.");
+    if (!credential) return setError("Vjerodajnica još nije potpisana.");
     if (!secret) return setError("Tajna nije u ovom pregledniku. Uvezite JSON izvoz.");
     if (!address || !walletClient || !publicClient || !registry) {
       return setError("Spojite novčanik na podržanu mrežu.");
@@ -118,7 +118,7 @@ export function RegistrationPanel({
       setState("proving");
       const { assessorCommitment, proveAssessorCredential } = await import("@/lib/assessor-credential");
       if ((await assessorCommitment(secret)) !== credential.assessorCommitment) {
-        throw new Error("Tajna ne odgovara certifikatu. Uvezite JSON izvoz s kojim ste poslali prijavu.");
+        throw new Error("Tajna ne odgovara vjerodajnici. Uvezite JSON izvoz s kojim ste poslali prijavu.");
       }
       const block = await publicClient.getBlock();
       const proof = await proveAssessorCredential({ ...credential, assessorSecret: secret }, address, Number(block.timestamp));
@@ -158,7 +158,7 @@ export function RegistrationPanel({
     { title: "Prijava poslana", description: `${sentOn} · dokumenti učitani`, state: "done" },
     {
       title: "Odobrio super admin",
-      description: credential ? `Certifikat potpisan · vrijedi do ${validUntil}` : "Čeka pregled dokumenata.",
+      description: credential ? `Vjerodajnica potpisana · vrijedi do ${validUntil}` : "Čeka pregled dokumenata.",
       state: credential ? "done" : "current",
     },
     {
