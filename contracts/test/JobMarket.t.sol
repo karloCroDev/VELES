@@ -263,6 +263,25 @@ contract JobMarketTest is Test {
         vm.stopPrank();
     }
 
+    function test_RevertWhen_AnotherInvitedAssessorAcceptsSecond() public {
+        uint256 jobId = _postAsClient();
+        address rival = makeAddr("rival");
+        (bytes32 root, bytes32[] memory proof) = _invite(jobId, rival);
+        vm.prank(matcher);
+        market.publishWave(jobId, root, false);
+        // The rival is invited and eligible too: it loses only the race.
+        vm.mockCall(address(registry), abi.encodeCall(registry.isEligible, (rival, F.CATEGORY)), abi.encode(true));
+        bytes32[] memory rivalProof = new bytes32[](1);
+        rivalProof[0] = _leaf(jobId, assessor);
+
+        vm.prank(assessor);
+        market.acceptJob(jobId, proof);
+        vm.expectRevert(JobMarket.JobNotOpen.selector);
+        vm.prank(rival);
+        market.acceptJob(jobId, rivalProof);
+        assertEq(market.getJob(jobId).assessor, assessor);
+    }
+
     function test_RevertWhen_EligibleAssessorIsNotInvited() public {
         uint256 jobId = _postAsClient();
         bytes32[] memory staleProof = _publishInvite(jobId);
