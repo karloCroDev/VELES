@@ -7,11 +7,11 @@ import { PageContent, TopBar } from "@/components/shell";
 import { DecryptedJobDescription } from "@/components/assessor/job-description";
 import { Button } from "@/components/ui";
 import { PLATFORM_FEE_PERCENT, getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
-import { cn, ipfsGatewayUrl } from "@/lib/utils";
+import { fetchAndVerifyReport } from "@/lib/job-encryption";
+import { cn } from "@/lib/utils";
 import { getJobSecretsAction, getReportSecretsAction, listDisputesAction, syncJobStatusAction } from "@/server/actions/jobs";
 import type { Dispute, JobSecrets, ReportSecrets } from "@/server/job-access";
 import { SPLIT_STEP_PERCENT, computeDisputeSplit, formatFeeBps, formatMeurc, shortAddress, snapSplitPercent } from "./logic";
-import { decryptReportPdf } from "./report";
 import { ActionStatus, DetailRow, FileRow } from "./ui";
 
 const PRESETS = [
@@ -276,7 +276,7 @@ function DisputeDetail({
   );
 }
 
-/** Fetches the encrypted Assessment Report from IPFS, decrypts it in the browser and links the PDF. */
+/** Fetches the encrypted Assessment Report from IPFS, checks its on-chain hash, decrypts it in the browser and links the PDF. */
 function ReportFile({ report }: { report: ReportSecrets }) {
   const [url, setUrl] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -285,9 +285,7 @@ function ReportFile({ report }: { report: ReportSecrets }) {
     let objectUrl: string | null = null;
     let cancelled = false;
     (async () => {
-      const response = await fetch(ipfsGatewayUrl(report.reportCid));
-      if (!response.ok) throw new Error(`IPFS gateway HTTP ${response.status}`);
-      const pdf = await decryptReportPdf(new Uint8Array(await response.arrayBuffer()), report.reportKey);
+      const pdf = await fetchAndVerifyReport(report);
       if (cancelled) return;
       objectUrl = URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
       setUrl(objectUrl);
@@ -298,7 +296,7 @@ function ReportFile({ report }: { report: ReportSecrets }) {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [report.reportCid, report.reportKey]);
+  }, [report]);
 
   const name = `Izvjestaj_procjene_${report.onChainJobId}.pdf`;
   if (error) return <ActionStatus state="error">Izvještaj nije moguće dešifrirati: {error}</ActionStatus>;

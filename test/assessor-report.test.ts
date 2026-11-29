@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { keccak256 } from "viem";
-import { decryptReportPdf } from "@/components/admin/report";
+import { decryptReportPdf } from "@/lib/job-encryption";
 import { encryptReportFile, escrowPayout, reportPhase, reportTxErrorMessage } from "@/components/assessor/logic";
 
 describe("Assessment Report phase", () => {

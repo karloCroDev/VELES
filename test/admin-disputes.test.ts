@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { encryptJobPayload } from "@/lib/job-encryption";
-import { decryptReportPdf } from "@/components/admin/report";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { keccak256 } from "viem";
+import { decryptReportPdf, encryptJobPayload, fetchAndVerifyReport } from "@/lib/job-encryption";
 
 const PDF = new TextEncoder().encode("%PDF-1.7\nAssessment Report\n%%EOF");
 
@@ -36,5 +36,28 @@ describe("decryptReportPdf", () => {
     await expect(decryptReportPdf(ciphertext, other.key)).rejects.toThrow();
     const noPdf = await encryptJobPayload({ description: "x", photos: [] });
     await expect(decryptReportPdf(noPdf.ciphertext, noPdf.key)).rejects.toThrow(/PDF/);
+  });
+});
+
+describe("fetchAndVerifyReport", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const serve = (body: Uint8Array<ArrayBuffer>) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(body)));
+
+  it("returns the PDF when the IPFS ciphertext matches the on-chain reportHash", async () => {
+    const { ciphertext, key } = await sealRaw(PDF);
+    serve(ciphertext);
+    const report = { reportCid: "bafy", reportKey: key, reportHash: keccak256(ciphertext).toUpperCase().replace("0X", "0x") };
+    expect(await fetchAndVerifyReport(report)).toEqual(PDF);
+  });
+
+  it("rejects IPFS content that does not match the on-chain reportHash", async () => {
+    const { ciphertext, key } = await sealRaw(PDF);
+    const other = await sealRaw(PDF);
+    serve(other.ciphertext);
+    await expect(fetchAndVerifyReport({ reportCid: "bafy", reportKey: key, reportHash: keccak256(ciphertext) })).rejects.toThrow(
+      /hash/
+    );
   });
 });
