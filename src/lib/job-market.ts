@@ -18,6 +18,12 @@ export const PLATFORM_FEE_PERCENT = 10;
 /** Mirrors `JobMarket.ACCEPT_WINDOW`: a Job can be accepted until `postJob` time + this window. */
 export const ACCEPT_WINDOW_SECONDS = 5 * 60;
 
+/** Mirrors `JobMarket.REPORT_WINDOW`: the Assessment Report is due by `acceptJob` time + this window (demo for 48 h). */
+export const REPORT_WINDOW_SECONDS = 3 * 60;
+
+/** Mirrors `JobMarket.AUTO_RELEASE_WINDOW`: the Client can confirm or dispute until `submitReport` time + this window (demo for 72 h). */
+export const AUTO_RELEASE_WINDOW_SECONDS = 2 * 60;
+
 /** Browser-side JobMarket address (`NEXT_PUBLIC_JOB_MARKET_ADDRESS`). */
 export function getConfiguredJobMarketAddress(): `0x${string}` | null {
   const value = process.env.NEXT_PUBLIC_JOB_MARKET_ADDRESS?.trim();
@@ -39,6 +45,10 @@ const jobTuple = {
     { name: "acceptDeadline", type: "uint256" },
     { name: "inviteRoot", type: "bytes32" },
     { name: "openToAll", type: "bool" },
+    { name: "reportDeadline", type: "uint256" },
+    { name: "reportHash", type: "bytes32" },
+    { name: "reportCid", type: "string" },
+    { name: "reportSubmittedAt", type: "uint256" },
   ],
 } as const;
 
@@ -52,6 +62,10 @@ export const jobMarketAbi = [
     outputs: [{ name: "", type: "uint256" }],
     stateMutability: "view",
   },
+  { type: "function", name: "REPORT_WINDOW", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "AUTO_RELEASE_WINDOW", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "feeBps", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "treasury", inputs: [], outputs: [{ name: "", type: "address" }], stateMutability: "view" },
   {
     type: "function",
     name: "hasRole",
@@ -137,6 +151,92 @@ export const jobMarketAbi = [
     stateMutability: "nonpayable",
   },
   {
+    type: "function",
+    name: "submitReport",
+    inputs: [
+      { name: "jobId", type: "uint256" },
+      { name: "reportHash", type: "bytes32" },
+      { name: "reportCid", type: "string" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  { type: "function", name: "confirmJob", inputs: [{ name: "jobId", type: "uint256" }], outputs: [], stateMutability: "nonpayable" },
+  { type: "function", name: "claimAutoRelease", inputs: [{ name: "jobId", type: "uint256" }], outputs: [], stateMutability: "nonpayable" },
+  { type: "function", name: "openDispute", inputs: [{ name: "jobId", type: "uint256" }], outputs: [], stateMutability: "nonpayable" },
+  {
+    type: "function",
+    name: "resolveDispute",
+    inputs: [
+      { name: "jobId", type: "uint256" },
+      { name: "assessorBps", type: "uint16" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "reclaimMissed",
+    inputs: [
+      { name: "jobId", type: "uint256" },
+      { name: "reopen", type: "bool" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "event",
+    name: "ReportSubmitted",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "assessor", type: "address", indexed: true },
+      { name: "reportHash", type: "bytes32", indexed: false },
+      { name: "reportCid", type: "string", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "JobCompleted",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "assessor", type: "address", indexed: true },
+      { name: "assessorPayout", type: "uint256", indexed: false },
+      { name: "fee", type: "uint256", indexed: false },
+      { name: "clientRefund", type: "uint256", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "DisputeOpened",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "client", type: "address", indexed: true },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "JobReopened",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "missedAssessor", type: "address", indexed: true },
+      { name: "acceptDeadline", type: "uint256", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "JobCancelled",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "client", type: "address", indexed: true },
+      { name: "refund", type: "uint256", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
     type: "event",
     name: "WavePublished",
     inputs: [
@@ -186,4 +286,15 @@ export const jobMarketAbi = [
   { type: "error", name: "AcceptWindowOpen", inputs: [] },
   { type: "error", name: "NotEligibleAssessor", inputs: [] },
   { type: "error", name: "NotInvited", inputs: [] },
+  // Custom errors of the report, payout, missed and dispute flows.
+  { type: "error", name: "NotJobClient", inputs: [] },
+  { type: "error", name: "NotJobAssessor", inputs: [] },
+  { type: "error", name: "JobNotAssigned", inputs: [] },
+  { type: "error", name: "ReportWindowClosed", inputs: [] },
+  { type: "error", name: "ReportWindowOpen", inputs: [] },
+  { type: "error", name: "ReportNotSubmitted", inputs: [] },
+  { type: "error", name: "AutoReleaseWindowOpen", inputs: [] },
+  { type: "error", name: "AutoReleaseWindowClosed", inputs: [] },
+  { type: "error", name: "JobNotDisputed", inputs: [] },
+  { type: "error", name: "InvalidAssessorBps", inputs: [] },
 ] as const;

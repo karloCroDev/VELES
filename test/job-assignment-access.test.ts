@@ -152,6 +152,7 @@ beforeAll(async () => {
     BigInt(registryKey.ax),
     BigInt(registryKey.ay),
     SUPER_ADMIN.address,
+    SUPER_ADMIN.address,
   ]);
   await offsetJobIds(anvil, jobMarket);
   const { abi } = foundryArtifact("JobMarket");

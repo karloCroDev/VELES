@@ -81,7 +81,7 @@ beforeAll(async () => {
     BigInt(issuer.ay),
     SUPER_ADMIN.address,
   ]);
-  const jobMarket = await deploy("JobMarket", [meurc, ownershipVerifier, registry, 1n, 2n, SUPER_ADMIN.address]);
+  const jobMarket = await deploy("JobMarket", [meurc, ownershipVerifier, registry, 1n, 2n, SUPER_ADMIN.address, SUPER_ADMIN.address]);
 
   const role = await anvil.publicClient.readContract({ address: registry, abi: assessorRegistryAbi, functionName: "SUPER_ADMIN" });
   await anvil.publicClient.waitForTransactionReceipt({

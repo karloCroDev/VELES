@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { jobMarketAbi } from "@/lib/job-market";
+import { ACCEPT_WINDOW_SECONDS, AUTO_RELEASE_WINDOW_SECONDS, REPORT_WINDOW_SECONDS, jobMarketAbi } from "@/lib/job-market";
 
 type AbiEntry = { type: string; name?: string };
 
@@ -23,5 +23,33 @@ describe("jobMarketAbi", () => {
     expect(names).toEqual(
       expect.arrayContaining(["MATCHER", "publishWave", "acceptJob", "expireJob", "WavePublished", "JobAccepted", "JobExpired"]),
     );
+  });
+
+  it("covers the report, payout, missed and dispute flows", () => {
+    const names = jobMarketAbi.map((entry) => entry.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "submitReport",
+        "confirmJob",
+        "claimAutoRelease",
+        "openDispute",
+        "resolveDispute",
+        "reclaimMissed",
+        "feeBps",
+        "treasury",
+        "REPORT_WINDOW",
+        "AUTO_RELEASE_WINDOW",
+        "ReportSubmitted",
+        "JobCompleted",
+        "DisputeOpened",
+        "JobReopened",
+        "JobCancelled",
+      ]),
+    );
+  });
+
+  it("mirrors the on-chain demo windows", () => {
+    // Values from GitHub issue #22: accept 5 min, report 3 min, auto-release 2 min.
+    expect([ACCEPT_WINDOW_SECONDS, REPORT_WINDOW_SECONDS, AUTO_RELEASE_WINDOW_SECONDS]).toEqual([300, 180, 120]);
   });
 });

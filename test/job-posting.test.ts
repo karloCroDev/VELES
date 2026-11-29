@@ -98,6 +98,7 @@ beforeAll(async () => {
     BigInt(registry.ax),
     BigInt(registry.ay),
     SUPER_ADMIN.address,
+    SUPER_ADMIN.address,
   ]);
   await offsetJobIds(anvil, jobMarket);
 
