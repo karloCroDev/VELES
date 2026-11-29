@@ -329,8 +329,8 @@ describe("Assessor offers", () => {
 });
 
 describe("Request-driven wave advancement", () => {
-  it("mirrors JobMarket.ACCEPT_WINDOW", async () => {
-    const window = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "ACCEPT_WINDOW" });
+  it("mirrors JobMarket.acceptWindow", async () => {
+    const window = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "acceptWindow" });
     expect(window).toBe(BigInt(ACCEPT_WINDOW_SECONDS));
   });
 
