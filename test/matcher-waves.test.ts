@@ -13,7 +13,7 @@ import { getIssuerPublicKey, signAssessorCredential } from "@/server/issuer-edds
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
 import { assessorCommitment, generateAssessorSecret, hashLicence, proveAssessorCredential } from "@/lib/assessor-credential";
 import { assessorRegistryAbi } from "@/lib/assessor-registry";
-import { jobMarketAbi } from "@/lib/job-market";
+import { ACCEPT_WINDOW_SECONDS, jobMarketAbi } from "@/lib/job-market";
 import { mockEurcAbi } from "@/lib/meurc";
 import { foundryArtifact, offsetJobIds, startAnvil } from "./helpers/anvil";
 
@@ -78,6 +78,7 @@ async function sessionToken(account: PrivateKeyAccount): Promise<string> {
 
 let anvil: Awaited<ReturnType<typeof startAnvil>>;
 let jobMarket: `0x${string}`;
+let registry: `0x${string}`;
 let meurc: `0x${string}`;
 let adminToken: string;
 let clientToken: string;
@@ -192,7 +193,7 @@ beforeAll(async () => {
   anvil = await startAnvil();
   meurc = await deploy("MockEURC");
   const issuer = await getIssuerPublicKey(KEYS.ISSUER);
-  const registry = await deploy("AssessorRegistry", [
+  registry = await deploy("AssessorRegistry", [
     await deploy("AssessorCredentialVerifier"),
     BigInt(issuer.ax),
     BigInt(issuer.ay),
@@ -293,6 +294,7 @@ describe("Assessor offers", () => {
     const offer = (await listAssessorOffers(MID.token)).find((o) => o.onChainJobId === jobId);
     expect(offer).toMatchObject({ wave: 2, openToAll: false, categoryLabel: "Osobni automobil", netPayout: "90000000" });
     expect(offer!.distanceKm).toBeCloseTo(47, 0);
+    expect(offer!.acceptDeadline).toBe(Number((await onChainJob(jobId)).acceptDeadline));
 
     await send(MID.account, { address: jobMarket, abi: jobMarketAbi, functionName: "acceptJob", args: [BigInt(jobId), offer!.proof] });
     expect((await onChainJob(jobId)).assessor).toBe(MID.account.address);
@@ -318,5 +320,42 @@ describe("Assessor offers", () => {
     await send(CLIENT, { address: jobMarket, abi: jobMarketAbi, functionName: "cancelJob", args: [BigInt(jobId)] });
     expect(await advanceJobWaves(jobId, later(61))).toMatchObject({ wave: 1, published: false, status: "CANCELLED" });
     expect((await onChainJob(jobId)).inviteRoot).toBe(rootOf(jobId, [NEAR]));
+  });
+});
+
+describe("Request-driven wave advancement", () => {
+  it("mirrors JobMarket.ACCEPT_WINDOW", async () => {
+    const window = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "ACCEPT_WINDOW" });
+    expect(window).toBe(BigInt(ACCEPT_WINDOW_SECONDS));
+  });
+
+  it("advances a stalled Job from any eligible Assessor's offers page until it opens to all", async () => {
+    const jobId = await postJob(); // Wave 1 invites NEAR only; the Client never opens the Job page.
+    vi.stubEnv("MATCHER_WAVE_WINDOW_SECONDS", "0");
+    try {
+      expect((await listAssessorOffers(FAR.token)).map((o) => o.onChainJobId)).not.toContain(jobId); // Wave 2
+      const offer = (await listAssessorOffers(FAR.token)).find((o) => o.onChainJobId === jobId); // Wave 3
+      expect(offer).toMatchObject({ wave: 3, openToAll: true });
+      expect((await onChainJob(jobId)).openToAll).toBe(true);
+    } finally {
+      vi.stubEnv("MATCHER_WAVE_WINDOW_SECONDS", "60");
+    }
+  });
+
+  it("offers an open-to-all Job to an Assessor who registered after Wave 3", async () => {
+    const jobId = await postJob();
+    await advanceJobWaves(jobId, later(61));
+    await advanceJobWaves(jobId, later(122));
+    const late = assessor(43.5081, 16.4402); // Split
+    ASSESSORS.push(late);
+    await register(late, registry);
+
+    const offer = (await listAssessorOffers(late.token)).find((o) => o.onChainJobId === jobId);
+    expect(offer).toMatchObject({ wave: 3, openToAll: true, netPayout: "90000000" });
+    expect(offer!.distanceKm).toBeGreaterThan(200);
+    expect((await listAssessorOffers(WRONG_CATEGORY.token)).map((o) => o.onChainJobId)).not.toContain(jobId);
+
+    await send(late.account, { address: jobMarket, abi: jobMarketAbi, functionName: "acceptJob", args: [BigInt(jobId), offer!.proof] });
+    expect((await onChainJob(jobId)).assessor).toBe(late.account.address);
   });
 });

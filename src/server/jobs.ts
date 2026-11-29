@@ -9,6 +9,7 @@ import { formatHrDate } from "@/lib/utils";
 import { geocode } from "@/server/adapters/nominatim";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
+import { JobNotFoundError } from "@/server/job-access";
 import { advanceJobWaves } from "@/server/matcher";
 import { requireAuthSession } from "@/server/siwe-session";
 
@@ -86,6 +87,8 @@ export async function readAndSyncJob(onChainJobId: number) {
     functionName: "getJob",
     args: [BigInt(onChainJobId)],
   });
+  // An unknown jobId reads as a zeroed (Open) struct; never mirror or act on it.
+  if (job.client === zeroAddress) throw new JobNotFoundError("Job is not on the configured JobMarket");
   const status = JOB_STATUSES[job.status];
   const assessorAddress = job.assessor === zeroAddress ? null : getAddress(job.assessor);
   await prisma.job.updateMany({ where: { onChainJobId }, data: { status, assessorAddress } });

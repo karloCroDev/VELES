@@ -15,6 +15,9 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 /** Platform fee withheld from the escrow at payout (Figma: "Naknada platforme (10%)"). */
 export const PLATFORM_FEE_PERCENT = 10;
 
+/** Mirrors `JobMarket.ACCEPT_WINDOW`: a Job can be accepted until `postJob` time + this window. */
+export const ACCEPT_WINDOW_SECONDS = 5 * 60;
+
 /** Browser-side JobMarket address (`NEXT_PUBLIC_JOB_MARKET_ADDRESS`). */
 export function getConfiguredJobMarketAddress(): `0x${string}` | null {
   const value = process.env.NEXT_PUBLIC_JOB_MARKET_ADDRESS?.trim();

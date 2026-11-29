@@ -11,6 +11,8 @@ export interface AssessorOffer {
   netPayout: string;
   wave: number;
   openToAll: boolean;
-  /** Merkle proof for `JobMarket.acceptJob(jobId, proof)`. */
+  /** Unix seconds; `acceptJob` reverts with `AcceptWindowClosed` from then on. */
+  acceptDeadline: number;
+  /** Merkle proof for `JobMarket.acceptJob(jobId, proof)` (empty when the Job is open to all). */
   proof: Hex[];
 }

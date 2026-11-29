@@ -1,14 +1,15 @@
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { createWalletClient, formatUnits, http, zeroHash, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { Prisma } from "@prisma/client";
+import { Prisma, type JobWave } from "@prisma/client";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
-import { PLATFORM_FEE_PERCENT, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import { assessorRegistryAbi } from "@/lib/assessor-registry";
+import { ACCEPT_WINDOW_SECONDS, PLATFORM_FEE_PERCENT, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import type { AssessorOffer } from "@/lib/matcher";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { sendEmail } from "@/server/adapters/resend";
 import { listEligibleAssessors } from "@/server/assessors";
-import { getJobMarketAddress, getPublicClient } from "@/server/chain";
+import { getAssessorRegistryAddress, getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { JobAccessDeniedError, JobNotFoundError } from "@/server/job-access";
 import { readAndSyncJob } from "@/server/jobs";
@@ -178,34 +179,110 @@ export async function advanceJobWavesAsParticipant(
   return advanceJobWaves(onChainJobId);
 }
 
-/**
- * Open Jobs the session Assessor is invited to, each with its `acceptJob` Merkle proof.
- * Advances each Job's waves first, so opening the offers page also drives the Matcher.
- */
-export async function listAssessorOffers(token: string | null | undefined): Promise<AssessorOffer[]> {
-  const { address } = await requireAuthSession(token);
-  const mine = await prisma.jobInvite.findMany({ where: { assessorAddress: address }, orderBy: { createdAt: "desc" } });
-  const offers: AssessorOffer[] = [];
-  for (const invite of mine) {
-    const { onChainJobId } = invite;
-    const job = await prisma.job.findUnique({ where: { onChainJobId } });
-    if (!job || job.status !== "OPEN") continue;
-    const { status } = await advanceJobWaves(onChainJobId);
-    if (status !== "OPEN") continue;
-    const latest = await prisma.jobWave.findFirstOrThrow({ where: { onChainJobId }, orderBy: { wave: "desc" } });
-    const invitees = await prisma.jobInvite.findMany({ where: { onChainJobId, wave: { lte: latest.wave } } });
-    const tree = inviteTree(onChainJobId, invitees.map((i) => i.assessorAddress));
-    offers.push({
-      onChainJobId,
-      category: job.category,
-      categoryLabel: ASSET_CATEGORIES[job.category].label,
-      publicSummary: job.publicSummary,
-      distanceKm: invite.distanceKm,
-      netPayout: netPayout(job.price).toString(),
-      wave: latest.wave,
-      openToAll: latest.openToAll,
-      proof: tree.getProof([BigInt(onChainJobId), address]) as Hex[],
-    });
+/** Upper bound on waves one offers request may publish (each is a Matcher transaction). */
+const MAX_WAVES_PER_REQUEST = 5;
+
+function latestWaves(waves: JobWave[]): Map<number, JobWave> {
+  const latest = new Map<number, JobWave>();
+  for (const w of waves) {
+    if ((latest.get(w.onChainJobId)?.wave ?? 0) < w.wave) latest.set(w.onChainJobId, w);
   }
-  return offers;
+  return latest;
+}
+
+/**
+ * Open Jobs offered to the session Assessor: those it was invited to, plus open-to-all Jobs in its
+ * categories while it is eligible on chain (also Assessors registered after Wave 3). Each offer has
+ * its `acceptDeadline` and `acceptJob` Merkle proof. The request also drives the Matcher (ADR 0001):
+ * Jobs in the Assessor's categories whose wave window elapsed advance here (bounded), so waves do not
+ * stall when the Client never opens the Job page.
+ */
+export async function listAssessorOffers(token: string | null | undefined, now: Date = new Date()): Promise<AssessorOffer[]> {
+  const { address } = await requireAuthSession(token);
+  const me = await prisma.assessor.findUnique({ where: { walletAddress: address } });
+  if (!me) return [];
+  const categories = ASSET_CATEGORIES.filter((c) => (me.categories & (1 << c.bit)) !== 0).map((c) => c.bit);
+  // Older Jobs are past `acceptDeadline`: they can only expire, so they are neither offered nor advanced.
+  const jobs = await prisma.job.findMany({
+    where: {
+      status: "OPEN",
+      category: { in: categories },
+      createdAt: { gt: new Date(now.getTime() - ACCEPT_WINDOW_SECONDS * 1000) },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  const ids = jobs.map((j) => j.onChainJobId);
+  const waveRows = () => prisma.jobWave.findMany({ where: { onChainJobId: { in: ids } } });
+
+  let latest = latestWaves(await waveRows());
+  const cutoff = now.getTime() - waveWindowMs();
+  // shortcut: newest due Jobs first, so Jobs whose wave keeps failing cannot starve fresh ones; a busy market needs a queue.
+  const due = jobs
+    .filter((j) => {
+      const w = latest.get(j.onChainJobId);
+      return !w || (w.wave < LAST_WAVE && w.publishedAt.getTime() <= cutoff);
+    })
+    .slice(0, MAX_WAVES_PER_REQUEST);
+  for (const j of due) {
+    // A Matcher failure must not hide the Assessor's other offers.
+    await advanceJobWaves(j.onChainJobId, now).catch((err) =>
+      console.error(`Matcher wave for Job ${j.onChainJobId} failed`, err)
+    );
+  }
+  if (due.length) latest = latestWaves(await waveRows());
+
+  const invites = await prisma.jobInvite.findMany({ where: { onChainJobId: { in: ids } } });
+  const mine = new Map(invites.filter((i) => i.assessorAddress === address).map((i) => [i.onChainJobId, i]));
+  const candidates = jobs.filter((j) => latest.has(j.onChainJobId) && (mine.has(j.onChainJobId) || latest.get(j.onChainJobId)!.openToAll));
+
+  // Open-to-all needs current on-chain eligibility (`acceptJob` checks it); one read per category.
+  const openCategories = [...new Set(candidates.filter((j) => !mine.has(j.onChainJobId)).map((j) => j.category))];
+  const eligible = new Set<number>();
+  if (me.active && openCategories.length) {
+    const client = getPublicClient();
+    const registry = getAssessorRegistryAddress();
+    const reads = await Promise.all(
+      openCategories.map((category) =>
+        client.readContract({ address: registry, abi: assessorRegistryAbi, functionName: "isEligible", args: [address, category] })
+      )
+    );
+    openCategories.forEach((category, i) => reads[i] && eligible.add(category));
+  }
+  const offered = candidates.filter((j) => mine.has(j.onChainJobId) || eligible.has(j.category));
+
+  // Parallel chain reads: drop Jobs accepted or cancelled since the last sync, and read `acceptDeadline`.
+  const onChain = await Promise.allSettled(offered.map((j) => readAndSyncJob(j.onChainJobId)));
+  const nowSeconds = BigInt(Math.floor(now.getTime() / 1000));
+  return offered.flatMap((job, i) => {
+    const read = onChain[i];
+    if (read.status !== "fulfilled" || read.value.status !== "OPEN" || read.value.acceptDeadline <= nowSeconds) return [];
+    const { onChainJobId } = job;
+    const wave = latest.get(onChainJobId)!;
+    const invite = mine.get(onChainJobId);
+    const proof = invite
+      ? (inviteTree(
+          onChainJobId,
+          invites.filter((i) => i.onChainJobId === onChainJobId && i.wave <= wave.wave).map((i) => i.assessorAddress)
+        ).getProof([BigInt(onChainJobId), address]) as Hex[])
+      : [];
+    const distanceKm = invite
+      ? invite.distanceKm
+      : job.latitude === null || job.longitude === null
+        ? null
+        : haversineKm(job.latitude, job.longitude, me.latitude, me.longitude);
+    return [
+      {
+        onChainJobId,
+        category: job.category,
+        categoryLabel: ASSET_CATEGORIES[job.category].label,
+        publicSummary: job.publicSummary,
+        distanceKm,
+        netPayout: netPayout(job.price).toString(),
+        wave: wave.wave,
+        openToAll: wave.openToAll,
+        acceptDeadline: Number(read.value.acceptDeadline),
+        proof,
+      },
+    ];
+  });
 }
