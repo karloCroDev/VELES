@@ -12,6 +12,9 @@ export const JOB_STATUSES = [
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
+/** Platform fee withheld from the escrow at payout (Figma: "Naknada platforme (10%)"). */
+export const PLATFORM_FEE_PERCENT = 10;
+
 /** Browser-side JobMarket address (`NEXT_PUBLIC_JOB_MARKET_ADDRESS`). */
 export function getConfiguredJobMarketAddress(): `0x${string}` | null {
   const value = process.env.NEXT_PUBLIC_JOB_MARKET_ADDRESS?.trim();

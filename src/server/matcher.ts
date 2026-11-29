@@ -2,21 +2,21 @@ import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
 import { createWalletClient, formatUnits, http, zeroHash, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { Prisma } from "@prisma/client";
-import { ASSET_CATEGORIES } from "@/components/domain";
-import { JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
+import { PLATFORM_FEE_PERCENT, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import type { AssessorOffer } from "@/lib/matcher";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { sendEmail } from "@/server/adapters/resend";
 import { listEligibleAssessors } from "@/server/assessors";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
+import { readAndSyncJob } from "@/server/jobs";
 import { requireAuthSession } from "@/server/siwe-session";
 
 /** Wave radii in km; wave 3 opens the Job to every eligible Assessor. */
 const WAVE_RADIUS_KM = [20, 50, Infinity] as const;
 const LAST_WAVE = WAVE_RADIUS_KM.length;
 const LEAF_ENCODING = ["uint256", "address"];
-/** Assessor share of the escrow after the 10% platform fee. */
-const ASSESSOR_SHARE_PERCENT = 90n;
 
 export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const rad = (deg: number) => (deg * Math.PI) / 180;
@@ -31,16 +31,6 @@ function waveWindowMs(): number {
 
 function inviteTree(onChainJobId: number, addresses: string[]) {
   return StandardMerkleTree.of(addresses.map((a) => [BigInt(onChainJobId), a]), LEAF_ENCODING);
-}
-
-async function readJobStatus(onChainJobId: number): Promise<JobStatus> {
-  const job = await getPublicClient().readContract({
-    address: getJobMarketAddress(),
-    abi: jobMarketAbi,
-    functionName: "getJob",
-    args: [BigInt(onChainJobId)],
-  });
-  return JOB_STATUSES[job.status];
 }
 
 async function publishWave(onChainJobId: number, inviteRoot: Hex, openToAll: boolean): Promise<Hex> {
@@ -68,7 +58,7 @@ async function publishWave(onChainJobId: number, inviteRoot: Hex, openToAll: boo
 }
 
 function netPayout(price: string): bigint {
-  return (BigInt(price) * ASSESSOR_SHARE_PERCENT) / 100n;
+  return (BigInt(price) * BigInt(100 - PLATFORM_FEE_PERCENT)) / 100n;
 }
 
 function offerEmail(job: { onChainJobId: number; category: number; publicSummary: string; price: string }, distanceKm: number | null) {
@@ -87,6 +77,8 @@ function offerEmail(job: { onChainJobId: number; category: number; publicSummary
   };
 }
 
+export type { AssessorOffer };
+
 export interface WaveState {
   /** Latest published wave (0 when none). */
   wave: number;
@@ -103,7 +95,7 @@ export async function advanceJobWaves(onChainJobId: number, now: Date = new Date
   const job = await prisma.job.findUniqueOrThrow({ where: { onChainJobId } });
   const latest = await prisma.jobWave.findFirst({ where: { onChainJobId }, orderBy: { wave: "desc" } });
   const current = latest?.wave ?? 0;
-  const status = await readJobStatus(onChainJobId);
+  const { status } = await readAndSyncJob(onChainJobId);
   if (
     status !== "OPEN" ||
     current >= LAST_WAVE ||
@@ -166,19 +158,6 @@ export async function advanceJobWaves(onChainJobId: number, now: Date = new Date
   return { wave, published: true, status };
 }
 
-export interface AssessorOffer {
-  onChainJobId: number;
-  category: number;
-  categoryLabel: string;
-  publicSummary: string;
-  distanceKm: number | null;
-  /** Net mEURC base units after the platform fee (decimal string). */
-  netPayout: string;
-  wave: number;
-  openToAll: boolean;
-  /** Merkle proof for `JobMarket.acceptJob(jobId, proof)`. */
-  proof: Hex[];
-}
 
 /**
  * Open Jobs the session Assessor is invited to, each with its `acceptJob` Merkle proof.

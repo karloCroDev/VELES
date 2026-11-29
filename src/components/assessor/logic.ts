@@ -4,16 +4,16 @@
  */
 import { formatUnits } from "viem";
 import { z } from "zod";
-import { ASSET_CATEGORIES } from "@/components/domain";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import type { AssessorProof, IssuedAssessorCredential } from "@/lib/assessor-credential";
+import { PLATFORM_FEE_PERCENT } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
-import type { AssessorOffer } from "@/server/matcher";
+import type { AssessorOffer } from "@/lib/matcher";
 import { ASSESSOR_CATEGORIES, type Payout } from "./data";
 
 /* ------------------------------------------------------------------ Fees */
 
-/** Platform fee withheld at payout (Figma: "Naknada platforme (10%)"). */
-export const PLATFORM_FEE_PERCENT = 10;
+export { PLATFORM_FEE_PERCENT };
 
 export function splitPayout(grossMeurc: number) {
   const fee = Math.round((grossMeurc * PLATFORM_FEE_PERCENT) / 100);

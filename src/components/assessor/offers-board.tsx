@@ -11,7 +11,7 @@ import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { syncJobStatusAction } from "@/server/actions/jobs";
 import type { listAssignedJobs } from "@/server/jobs";
-import type { AssessorOffer } from "@/server/matcher";
+import type { AssessorOffer } from "@/lib/matcher";
 import { ASSESSOR_PROFILE, COMPLETED_JOBS, COMPLETED_JOBS_TOTAL } from "./data";
 import { acceptJobErrorMessage, focusOffers, splitPayout, toOfferView } from "./logic";
 import { SearchField } from "./ui";
