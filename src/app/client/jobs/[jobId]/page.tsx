@@ -15,6 +15,7 @@ import { formatMeurc, splitEscrow, toJobAssessor, type ClientJob } from "@/compo
 import { DetailRow, Divider, PhotoThumb, Stepper, TxLink } from "@/components/client/parts";
 import { getAssignedAssessorContact } from "@/server/job-access";
 import { findClientJob } from "@/server/jobs";
+import { formatReputation, getAssessorReputation } from "@/server/reputation";
 import { AuthUnauthorizedError, sessionToken } from "@/server/siwe-session";
 
 type Params = Promise<{ jobId: string }>;
@@ -32,7 +33,9 @@ const loadJob = cache(async (jobId: string): Promise<ClientJob | null> => {
   if (!job || job.status === "Otvoren") return job;
   // 403 when no Assessor ever accepted (cancelled or expired Job).
   const contact = await getAssignedAssessorContact(token, Number(jobId)).catch(() => null);
-  return contact ? { ...job, assessor: toJobAssessor(contact) } : job;
+  if (!contact) return job;
+  const reputation = await getAssessorReputation(contact.walletAddress).then(formatReputation, () => undefined);
+  return { ...job, assessor: { ...toJobAssessor(contact), reputation } };
 });
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {

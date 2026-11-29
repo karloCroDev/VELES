@@ -5,6 +5,7 @@ import { Button } from "@/components/ui";
 import { OffersBoard } from "@/components/assessor/offers-board";
 import { listAssignedJobs } from "@/server/jobs";
 import { listAssessorOffers } from "@/server/matcher";
+import { getOwnAssessorReputation } from "@/server/reputation";
 import { AuthUnauthorizedError, sessionToken } from "@/server/siwe-session";
 
 export const metadata: Metadata = { title: "Ponuđeni poslovi · Procjenitelj · Veles" };
@@ -14,12 +15,13 @@ export default async function AssessorOffersPage({ searchParams }: { searchParam
   const { job } = await searchParams;
   const token = await sessionToken();
   // Listing offers also advances each Job's Matcher waves (ADR 0001). Signed out: empty board.
-  const [offers, assigned] = await Promise.all([listAssessorOffers(token), listAssignedJobs(token)]).catch(
-    (err): [never[], never[]] => {
+  const [[offers, assigned], reputation] = await Promise.all([
+    Promise.all([listAssessorOffers(token), listAssignedJobs(token)]).catch((err): [never[], never[]] => {
       if (err instanceof AuthUnauthorizedError) return [[], []];
       throw err;
-    }
-  );
+    }),
+    getOwnAssessorReputation(token),
+  ]);
 
   return (
     <>
@@ -34,7 +36,7 @@ export default async function AssessorOffersPage({ searchParams }: { searchParam
         }
       />
       <PageContent className="gap-4 lg:gap-6">
-        <OffersBoard offers={offers} assigned={assigned} linkedJob={job} />
+        <OffersBoard offers={offers} assigned={assigned} linkedJob={job} reputation={reputation} />
       </PageContent>
     </>
   );
