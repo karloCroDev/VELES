@@ -2,7 +2,8 @@
  * Pure Super Admin logic (no React): platform setting parsing/validation, dispute split maths,
  * Credential expiry dates and simulated Registry form validation. Covered by `test/admin-logic.test.ts`.
  */
-import { isAddress } from "viem";
+import { isAddress, toHex, zeroAddress } from "viem";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { normalizeWalletAddress } from "@/lib/web3-config";
 
 /* ------------------------------------------------------------------ Numbers & formatting */
@@ -74,7 +75,11 @@ export function validateTreasuryAddress(input: string): ParseResult<`0x${string}
     return { ok: false, error: TREASURY_ADDRESS_ERROR };
   }
   try {
-    return { ok: true, value: normalizeWalletAddress(trimmed) };
+    const normalized = normalizeWalletAddress(trimmed);
+    if (normalized === zeroAddress) {
+      return { ok: false, error: "Adresa ne može biti nulta adresa (0x0…0)." };
+    }
+    return { ok: true, value: normalized };
   } catch {
     return { ok: false, error: TREASURY_ADDRESS_ERROR };
   }
@@ -117,6 +122,27 @@ export function parseDuration(input: string): ParseResult<number> {
   if (seconds < 60) return { ok: false, error: "Najkraći prozor je 1 min." };
   if (seconds > MAX_WINDOW_SECONDS) return { ok: false, error: "Najdulji prozor je 30 dana." };
   return { ok: true, value: seconds };
+}
+
+/**
+ * Formats on-chain window seconds into Croatian labels matching `WINDOW_PRESETS`
+ * ("1 min", "15 min", "24 h", "72 h", "5 dana").
+ */
+export function formatDuration(seconds: number | bigint): string {
+  const total = typeof seconds === "bigint" ? Number(seconds) : Math.round(seconds);
+  if (!Number.isFinite(total) || total < 0) return "0 s";
+  if (total >= 4 * 86_400 && total % 86_400 === 0) {
+    const days = total / 86_400;
+    const unit = days % 10 === 1 && days % 100 !== 11 ? "dan" : "dana";
+    return `${days} ${unit}`;
+  }
+  if (total >= 3_600 && total % 3_600 === 0) {
+    return `${total / 3_600} h`;
+  }
+  if (total >= 60 && total % 60 === 0) {
+    return `${total / 60} min`;
+  }
+  return `${total} s`;
 }
 
 /** Returns the preset whose values parse to the same durations, or null for custom values. */
@@ -202,6 +228,179 @@ export function analyzePlatformSettings(
       : null;
 
   return { errors, valid, feeDirty, windowsDirty, dirty, canSave, disabledReason };
+}
+
+/* ------------------------------------------------------------------ Category prices */
+
+export interface CategoryPriceChange {
+  category: number;
+  price: bigint;
+}
+
+export interface CategoryPricesAnalysis {
+  errors: Partial<Record<number, string>>;
+  valid: boolean;
+  changes: CategoryPriceChange[];
+  dirty: boolean;
+  canSave: boolean;
+  disabledReason: string | null;
+}
+
+/**
+ * Parses a category price string ("100", "125,5", "125.50 mEURC", "1.200,25") into 6-decimal
+ * mEURC micro-units without float drift. Must be strictly greater than 0.
+ */
+export function parseCategoryPrice(input: string): ParseResult<bigint> {
+  let cleaned = input.trim().replace(/\s*meurc$/i, "").replace(/\s+/g, "");
+  if (cleaned === "") return { ok: false, error: "Unesite cijenu u mEURC." };
+  if (cleaned.includes(".") && cleaned.includes(",")) {
+    cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+  } else {
+    cleaned = cleaned.replace(",", ".");
+  }
+  if (!/^\d+(\.\d{1,6})?$/.test(cleaned)) {
+    return { ok: false, error: "Unesite pozitivan iznos u mEURC (najviše 6 decimala), npr. 100 ili 125,5." };
+  }
+  const [wholePart, fracPart = ""] = cleaned.split(".");
+  const micro = BigInt(wholePart) * MEURC_UNIT + BigInt(fracPart.padEnd(MEURC_DECIMALS, "0"));
+  if (micro <= 0n) {
+    return { ok: false, error: "Cijena mora biti veća od 0 mEURC." };
+  }
+  return { ok: true, value: micro };
+}
+
+/** Formats 6-decimal mEURC micro-units into an editable Croatian input string ("100", "125,5"). */
+export function formatCategoryPriceInput(micro: bigint): string {
+  const whole = micro / MEURC_UNIT;
+  const frac = (micro % MEURC_UNIT).toString().padStart(MEURC_DECIMALS, "0").replace(/0+$/, "");
+  return frac ? `${whole.toString()},${frac}` : whole.toString();
+}
+
+/** Validates all 14 `ASSET_CATEGORIES` price inputs and returns only the rows that differ from chain. */
+export function analyzeCategoryPrices(
+  inputs: Record<number, string>,
+  saved: Record<number, bigint>
+): CategoryPricesAnalysis {
+  const errors: Partial<Record<number, string>> = {};
+  const changes: CategoryPriceChange[] = [];
+  let dirty = false;
+
+  for (const cat of ASSET_CATEGORIES) {
+    const raw = inputs[cat.bit] ?? "";
+    const parsed = parseCategoryPrice(raw);
+    const savedPrice = saved[cat.bit];
+    if (!parsed.ok) {
+      errors[cat.bit] = parsed.error;
+      if (savedPrice === undefined || raw.trim() !== formatCategoryPriceInput(savedPrice)) {
+        dirty = true;
+      }
+      continue;
+    }
+    if (savedPrice === undefined || parsed.value !== savedPrice) {
+      dirty = true;
+      changes.push({ category: cat.bit, price: parsed.value });
+    }
+  }
+
+  const valid = Object.keys(errors).length === 0;
+  const canSave = valid && changes.length > 0;
+  const disabledReason = !dirty
+    ? "Nema promjena u cjeniku za spremanje."
+    : !valid
+      ? "Ispravite označene cijene prije spremanja."
+      : null;
+
+  return { errors, valid, changes, dirty, canSave, disabledReason };
+}
+
+/* ------------------------------------------------------------------ EdDSA public keys */
+
+/** BN254 scalar field order (matches `JobMarket.SNARK_SCALAR_FIELD` and `src/lib/zk.ts`). */
+export const SNARK_SCALAR_FIELD =
+  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+
+export interface EddsaKeyCoords {
+  ax: bigint;
+  ay: bigint;
+}
+
+export interface EddsaKeyValidation {
+  valid: boolean;
+  ax?: bigint;
+  ay?: bigint;
+  errors: {
+    ax?: string;
+    ay?: string;
+    pair?: string;
+  };
+}
+
+/** Parses one BN254 EdDSA coordinate as a decimal or `0x`-prefixed hex integer below `SNARK_SCALAR_FIELD`. */
+export function parseEddsaCoordinate(input: string): ParseResult<bigint> {
+  const trimmed = input.trim();
+  if (trimmed === "") {
+    return { ok: false, error: "Unesite koordinatu javnog ključa (decimalno ili 0x hex)." };
+  }
+  if (!/^(?:0x[0-9a-fA-F]+|\d+)$/.test(trimmed)) {
+    return { ok: false, error: "Koordinata mora biti nenegativan decimalni broj ili 0x hex zapis." };
+  }
+  const value = BigInt(trimmed);
+  if (value >= SNARK_SCALAR_FIELD) {
+    return { ok: false, error: "Vrijednost mora biti manja od reda BN254 polja (SNARK_SCALAR_FIELD)." };
+  }
+  return { ok: true, value };
+}
+
+/** Validates an EdDSA `(Ax, Ay)` coordinate pair: both in BN254 scalar field and not both zero. */
+export function validateEddsaKeyPair(axInput: string, ayInput: string): EddsaKeyValidation {
+  const ax = parseEddsaCoordinate(axInput);
+  const ay = parseEddsaCoordinate(ayInput);
+  const errors: EddsaKeyValidation["errors"] = {};
+  if (!ax.ok) errors.ax = ax.error;
+  if (!ay.ok) errors.ay = ay.error;
+  if (!ax.ok || !ay.ok) {
+    return { valid: false, errors };
+  }
+  if (ax.value === 0n && ay.value === 0n) {
+    return { valid: false, errors: { pair: "Javni ključ ne može biti (0, 0)." } };
+  }
+  return { valid: true, ax: ax.value, ay: ay.value, errors: {} };
+}
+
+/** True when both keys are present and match coordinate-for-coordinate. */
+export function sameEddsaKey(a: EddsaKeyCoords | null, b: EddsaKeyCoords | null): boolean {
+  return a !== null && b !== null && a.ax === b.ax && a.ay === b.ay;
+}
+
+/** Formats a uint256 EdDSA coordinate as 32-byte `0x`-prefixed hex. */
+export function formatEddsaKeyHex(coord: bigint): `0x${string}` {
+  return toHex(coord, { size: 32 });
+}
+
+const ADMIN_SETTINGS_REVERTS: Record<string, string> = {
+  AccessControlUnauthorizedAccount: "Povezani novčanik nema ulogu SUPER_ADMIN na ovom ugovoru.",
+  InvalidFeeBps: "Naknada platforme ne može premašiti 20 % (2000 bps).",
+  ZeroTreasuryAddress: "Treasury adresa ne može biti nulta adresa (0x0…0).",
+  InvalidWindow: "Vremenski prozor mora biti između 1 min i 30 dana.",
+  InvalidRegistryPublicKey: "Javni ključ Registra nije valjan element BN254 polja ili je (0, 0).",
+  InvalidCategory: "Odabrana kategorija imovine nije valjana (dopušteno 0–13).",
+  ArrayLengthMismatch: "Popis kategorija i cijena nije usklađen.",
+  UnpricedCategory: "Cijena kategorije mora biti veća od 0 mEURC.",
+};
+
+/** Maps decoded `JobMarket` / `AssessorRegistry` Super Admin reverts and wallet rejections to Croatian copy. */
+export function adminSettingsTxErrorMessage(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  const name = Object.keys(ADMIN_SETTINGS_REVERTS).find((n) => text.includes(n));
+  if (name) return ADMIN_SETTINGS_REVERTS[name];
+  if (/user rejected|user denied|UserRejectedRequestError/i.test(text)) {
+    return "Transakcija je otkazana u novčaniku.";
+  }
+  const shortMessage =
+    typeof err === "object" && err !== null && "shortMessage" in err && typeof err.shortMessage === "string"
+      ? err.shortMessage
+      : null;
+  return shortMessage || text;
 }
 
 /* ------------------------------------------------------------------ Dispute split */
