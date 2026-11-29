@@ -1,23 +1,39 @@
 import type { Metadata } from "next";
+import { cache } from "react";
 import { notFound } from "next/navigation";
 import { MaterialIcon } from "@/components/ui";
 import { SectionCard, StatusBadge } from "@/components/domain";
 import { PageContent, TopBar } from "@/components/shell";
-import { CancelJobButton, CopyJobLinkButton, ReportDecision } from "@/components/client/job-detail-actions";
-import { formatMeurc, splitEscrow, type ClientJob } from "@/components/client/data";
+import {
+  CancelJobButton,
+  CopyJobLinkButton,
+  ExpireJobButton,
+  LiveWaveIndicator,
+  ReportDecision,
+} from "@/components/client/job-detail-actions";
+import { formatMeurc, splitEscrow, toJobAssessor, type ClientJob } from "@/components/client/data";
 import { DetailRow, Divider, PhotoThumb, Stepper, TxLink } from "@/components/client/parts";
+import { getAssignedAssessorContact } from "@/server/job-access";
 import { findClientJob } from "@/server/jobs";
 import { AuthUnauthorizedError, sessionToken } from "@/server/siwe-session";
 
 type Params = Promise<{ jobId: string }>;
 
-/** The session Client's Job, or `null` when signed out, unknown, or another Client's Job. */
-async function loadJob(jobId: string): Promise<ClientJob | null> {
-  return findClientJob(await sessionToken(), jobId).catch((err) => {
+/**
+ * The session Client's Job (synced from chain, Matcher advanced) with the assigned Assessor's contact,
+ * or `null` when signed out, unknown, or another Client's Job.
+ */
+const loadJob = cache(async (jobId: string): Promise<ClientJob | null> => {
+  const token = await sessionToken();
+  const job = await findClientJob(token, jobId).catch((err) => {
     if (err instanceof AuthUnauthorizedError) return null;
     throw err;
   });
-}
+  if (!job || job.status === "Otvoren") return job;
+  // 403 when no Assessor ever accepted (cancelled or expired Job).
+  const contact = await getAssignedAssessorContact(token, Number(jobId)).catch(() => null);
+  return contact ? { ...job, assessor: toJobAssessor(contact) } : job;
+});
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { jobId } = await params;
@@ -141,15 +157,28 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
                       </a>
                     }
                   />
-                  <DetailRow label="Reputacija na lancu" value={job.assessor.reputation} />
+                  {job.assessor.reputation ? (
+                    <DetailRow label="Reputacija na lancu" value={job.assessor.reputation} />
+                  ) : null}
                 </dl>
               </SectionCard>
             ) : (
               <SectionCard title="Procjenitelj" description="Kontakt postaje vidljiv kad procjenitelj prihvati posao.">
-                <p className="type-body-xs text-mute">Matcher još traži procjenitelja u blizini.</p>
                 {job.status === "Otvoren" ? (
-                  <CancelJobButton jobId={job.id} escrowLabel={formatMeurc(job.escrowMeurc)} />
-                ) : null}
+                  <>
+                    <LiveWaveIndicator jobId={job.id} initialWave={job.wave ?? 0} />
+                    {job.acceptDeadline ? (
+                      <ExpireJobButton
+                        jobId={job.id}
+                        acceptDeadline={job.acceptDeadline}
+                        escrowLabel={formatMeurc(job.escrowMeurc)}
+                      />
+                    ) : null}
+                    <CancelJobButton jobId={job.id} escrowLabel={formatMeurc(job.escrowMeurc)} />
+                  </>
+                ) : (
+                  <p className="type-body-xs text-mute">Nijedan procjenitelj nije prihvatio posao.</p>
+                )}
               </SectionCard>
             )}
 

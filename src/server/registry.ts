@@ -1,7 +1,7 @@
 import { getAddress, isAddress, toHex } from "viem";
 import { z } from "zod";
 import { jobMarketAbi } from "@/lib/job-market";
-import { ASSET_CATEGORIES } from "@/components/domain";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { SNARK_SCALAR_FIELD, type OwnershipCredentialData, type RegistryPublicKey } from "@/lib/ownership-credential";
 import { getJobMarketAddress, getPublicClient, hasSuperAdminRole } from "@/server/chain";
 import { prisma } from "@/server/db";
@@ -46,9 +46,13 @@ export const issueSchema = z.object({
     .refine((v) => v < 2 ** 63, "Credential expiry too large"),
 });
 
-export async function requireSuperAdmin(token: string | null | undefined): Promise<AuthenticatedSession> {
+/** SUPER_ADMIN on `contract`, the contract that governs the action (default JobMarket). */
+export async function requireSuperAdmin(
+  token: string | null | undefined,
+  contract: Parameters<typeof hasSuperAdminRole>[1] = "JobMarket"
+): Promise<AuthenticatedSession> {
   const session = await requireAuthSession(token);
-  if (!(await hasSuperAdminRole(session.address))) {
+  if (!(await hasSuperAdminRole(session.address, contract))) {
     throw new SuperAdminRequiredError();
   }
   return session;

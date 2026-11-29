@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  acceptWindowState,
+  matchingProgress,
+  toJobAssessor,
   CLIENT_ASSESSMENT_REPORTS,
   CLIENT_CREDENTIALS,
   CLIENT_JOBS,
@@ -114,5 +117,39 @@ describe("Objava posla form schema", () => {
   it("validates Credential requests", () => {
     expect(credentialRequestSchema.safeParse({ categoryBit: "0", identifier: "ZG1234AB" }).success).toBe(true);
     expect(credentialRequestSchema.safeParse({ categoryBit: "", identifier: "ab" }).success).toBe(false);
+  });
+});
+
+describe("Client Job matching, contact and expiry", () => {
+  it("shows the Matcher wave and its radius note", () => {
+    expect(matchingProgress(0)).toEqual({ current: 1, note: "Matcher još nije objavio prvi val." });
+    expect(matchingProgress(2)).toEqual({
+      current: 2,
+      note: "Pozvani su procjenitelji do 50 km. Prvi koji prihvati dobiva posao.",
+    });
+    expect(matchingProgress(3).note).toBe("Posao je otvoren svim procjeniteljima s vjerodajnicom za ovu kategoriju.");
+  });
+
+  it("allows expireJob only from the acceptDeadline on", () => {
+    expect(acceptWindowState(1_000, 940)).toEqual({ expirable: false, secondsLeft: 60 });
+    expect(acceptWindowState(1_000, 1_000)).toEqual({ expirable: true, secondsLeft: 0 });
+    expect(acceptWindowState(1_000, 1_200)).toEqual({ expirable: true, secondsLeft: 0 });
+  });
+
+  it("maps the assigned Assessor contact to the Procjenitelj card", () => {
+    expect(
+      toJobAssessor({
+        walletAddress: "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+        name: "Ivan Horvat",
+        email: "ivan@example.hr",
+        phone: "+385 91 123 4567",
+      })
+    ).toEqual({
+      name: "Ivan Horvat",
+      initials: "IH",
+      qualification: "Novčanik 0x90F7…b906",
+      email: "ivan@example.hr",
+      phone: "+385 91 123 4567",
+    });
   });
 });

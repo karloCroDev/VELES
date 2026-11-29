@@ -2,7 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import path from "node:path";
-import { createPublicClient, createWalletClient, http, type Abi, type Hex } from "viem";
+import { createPublicClient, createWalletClient, http, toHex, type Abi, type Hex, type PublicClient } from "viem";
 import type { PrivateKeyAccount } from "viem/accounts";
 import { foundry } from "viem/chains";
 
@@ -42,6 +42,21 @@ export async function startAnvil() {
   }
   const wallet = (account: PrivateKeyAccount) => createWalletClient({ account, chain, transport: http(rpcUrl) });
   return { rpcUrl, publicClient, wallet, stop: () => proc.kill() };
+}
+
+/** `JobMarket.jobCount` storage slot (`forge inspect JobMarket storageLayout`). */
+const JOB_COUNT_SLOT = toHex(2, { size: 32 });
+
+/**
+ * Starts a fresh JobMarket's jobIds at a random base. Suites run in parallel on one database keyed by
+ * `onChainJobId`, so jobIds 1, 2, … from separate Anvil nodes would otherwise share Job and wave rows.
+ */
+export async function offsetJobIds(anvil: { publicClient: PublicClient }, jobMarket: Hex) {
+  const base = 1_000 + Math.floor(Math.random() * 900_000_000);
+  await anvil.publicClient.request({
+    method: "anvil_setStorageAt",
+    params: [jobMarket, JOB_COUNT_SLOT, toHex(base, { size: 32 })],
+  } as never);
 }
 
 /** Reads a compiled Foundry artifact from `contracts/out` (built by `forge build`). */

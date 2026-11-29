@@ -252,9 +252,7 @@ export function parseHrDate(input: string): Date | null {
   return date;
 }
 
-export function formatHrDate(date: Date): string {
-  return `${date.getUTCDate()}. ${date.getUTCMonth() + 1}. ${date.getUTCFullYear()}.`;
-}
+export { formatHrDate } from "@/lib/utils";
 
 /** Validates a Credential expiry: a real date strictly after `today`. */
 export function validateExpiryDate(input: string, today: Date = new Date()): ParseResult<Date> {
@@ -275,6 +273,31 @@ export function validateRevokeReason(reason: string): ParseResult<string> {
     return { ok: false, error: `Upišite razlog opoziva (najmanje ${MIN_REVOKE_REASON_LENGTH} znakova).` };
   }
   return { ok: true, value: trimmed };
+}
+
+/* ------------------------------------------------------------------ Assessor status */
+
+export type AssessorStatus = "unregistered" | "active" | "expiring" | "expired" | "revoked";
+
+export const ASSESSOR_STATUS_LABEL: Record<AssessorStatus, string> = {
+  unregistered: "Čeka registraciju",
+  active: "Aktivan",
+  expiring: "Istječe uskoro",
+  expired: "Istekao",
+  revoked: "Opozvan",
+};
+
+const EXPIRING_SECONDS = 30 * 86_400;
+
+/** Status from the recorded registration/revocation and the on-chain Credential expiry (Unix seconds). */
+export function assessorStatus(
+  a: { active: boolean; revokedAt: string | null; expiry: number },
+  nowSeconds: number
+): AssessorStatus {
+  if (a.revokedAt) return "revoked";
+  if (!a.active) return "unregistered";
+  if (a.expiry <= nowSeconds) return "expired";
+  return a.expiry - nowSeconds < EXPIRING_SECONDS ? "expiring" : "active";
 }
 
 /* ------------------------------------------------------------------ Registry (simulated) */

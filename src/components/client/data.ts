@@ -38,7 +38,7 @@ export interface JobAssessor {
   qualification: string;
   email: string;
   phone: string;
-  reputation: string;
+  reputation?: string;
 }
 
 export interface AssessmentReportFile {
@@ -69,6 +69,10 @@ export interface ClientJob {
   photoCount: number;
   assessor?: JobAssessor;
   report?: AssessmentReportFile;
+  /** Latest published Matcher wave (0 = none yet). */
+  wave?: number;
+  /** `JobMarket` accept deadline (unix seconds); `expireJob` is allowed from then on. */
+  acceptDeadline?: number;
   timeline: TimelineStep[];
   transactions: JobTransaction[];
 }
@@ -407,6 +411,43 @@ export function shortHash(hash: string): string {
 
 export function etherscanTxUrl(hash: string): string {
   return `https://sepolia.etherscan.io/tx/${hash}`;
+}
+
+/* ------------------------------------------------------------------ Matching, contact, expiry */
+
+const WAVE_NOTES = [
+  "Matcher još nije objavio prvi val.",
+  "Pozvani su procjenitelji do 20 km. Prvi koji prihvati dobiva posao.",
+  "Pozvani su procjenitelji do 50 km. Prvi koji prihvati dobiva posao.",
+  "Posao je otvoren svim procjeniteljima s vjerodajnicom za ovu kategoriju.",
+] as const;
+
+/** Wave Indicator props for the latest published Matcher wave (0 = none yet). */
+export function matchingProgress(wave: number): { current: 1 | 2 | 3; note: string } {
+  const w = Math.min(3, Math.max(0, wave));
+  return { current: Math.max(1, w) as 1 | 2 | 3, note: WAVE_NOTES[w] };
+}
+
+/** `JobMarket.expireJob` reverts with `AcceptWindowOpen` while `now < acceptDeadline` (unix seconds). */
+export function acceptWindowState(acceptDeadline: number, nowSeconds: number) {
+  return { expirable: nowSeconds >= acceptDeadline, secondsLeft: Math.max(0, acceptDeadline - nowSeconds) };
+}
+
+/** Procjenitelj card data from `getAssignedAssessorContactAction`. */
+export function toJobAssessor(contact: { walletAddress: string; name: string; email: string; phone: string }): JobAssessor {
+  const initials = contact.name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
+  return {
+    name: contact.name,
+    initials,
+    qualification: `Novčanik ${shortHash(contact.walletAddress)}`,
+    email: contact.email,
+    phone: contact.phone,
+  };
 }
 
 /* ------------------------------------------------------------------ Credentials */

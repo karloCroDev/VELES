@@ -1,14 +1,16 @@
-import { formatUnits, isAddressEqual, isHash, parseEventLogs } from "viem";
+import { formatUnits, getAddress, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
 import { z } from "zod";
 import type { Job } from "@prisma/client";
-import { formatHrDate } from "@/components/admin/logic";
 import { formatMeurc, type ClientJob, type JobStatus as ClientJobStatus } from "@/components/client/data";
-import { ASSET_CATEGORIES } from "@/components/domain";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
+import { formatHrDate } from "@/lib/utils";
 import { geocode } from "@/server/adapters/nominatim";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
+import { JobNotFoundError } from "@/server/job-access";
+import { advanceJobWaves } from "@/server/matcher";
 import { requireAuthSession } from "@/server/siwe-session";
 
 /** Encrypted description + photos (10 × 10 MB JPG/PNG, base64-inflated) must fit. */
@@ -69,21 +71,34 @@ export async function recordPostedJob(
       longitude: point?.lon ?? null,
     },
   });
+  // Wave 1; a Matcher failure must not lose the recorded Job, later requests retry the wave.
+  await advanceJobWaves(onChainJobId).catch((err) => console.error(`Matcher wave for Job ${onChainJobId} failed`, err));
   return { onChainJobId, status: job.status, price: job.price };
 }
 
-/** Mirrors the on-chain Job status into PostgreSQL (e.g. after `cancelJob`). */
-export async function syncJobStatus(token: string | null | undefined, onChainJobId: number): Promise<JobStatus> {
-  await requireAuthSession(token);
+/**
+ * Reads the Job from JobMarket and mirrors its status and assigned Assessor into PostgreSQL
+ * (covers `cancelJob`, `acceptJob` and `expireJob` receipts without trusting the caller).
+ */
+export async function readAndSyncJob(onChainJobId: number) {
   const job = await getPublicClient().readContract({
     address: getJobMarketAddress(),
     abi: jobMarketAbi,
     functionName: "getJob",
     args: [BigInt(onChainJobId)],
   });
+  // An unknown jobId reads as a zeroed (Open) struct; never mirror or act on it.
+  if (job.client === zeroAddress) throw new JobNotFoundError("Job is not on the configured JobMarket");
   const status = JOB_STATUSES[job.status];
-  await prisma.job.updateMany({ where: { onChainJobId }, data: { status } });
-  return status;
+  const assessorAddress = job.assessor === zeroAddress ? null : getAddress(job.assessor);
+  await prisma.job.updateMany({ where: { onChainJobId }, data: { status, assessorAddress } });
+  return { ...job, status, assessorAddress };
+}
+
+/** Mirrors the on-chain Job status into PostgreSQL (e.g. after `cancelJob`, `acceptJob`, `expireJob`). */
+export async function syncJobStatus(token: string | null | undefined, onChainJobId: number): Promise<JobStatus> {
+  await requireAuthSession(token);
+  return (await readAndSyncJob(onChainJobId)).status;
 }
 
 const CLIENT_JOB_STATUS: Record<JobStatus, ClientJobStatus> = {
@@ -132,6 +147,28 @@ export async function listClientJobs(token: string | null | undefined): Promise<
 export async function findClientJob(token: string | null | undefined, jobId: string): Promise<ClientJob | null> {
   const { address } = await requireAuthSession(token);
   if (!/^\d{1,9}$/.test(jobId)) return null;
-  const job = await prisma.job.findFirst({ where: { onChainJobId: Number(jobId), clientAddress: address } });
-  return job ? toClientJob(job) : null;
+  const onChainJobId = Number(jobId);
+  if (!(await prisma.job.findFirst({ where: { onChainJobId, clientAddress: address } }))) return null;
+  // Viewing the Job drives the Matcher (ADR 0001); a Matcher failure must not hide the Job.
+  const matching = await advanceJobWaves(onChainJobId).catch((err) => {
+    console.error(`Matcher wave for Job ${onChainJobId} failed`, err);
+    return null;
+  });
+  const onChain = await readAndSyncJob(onChainJobId);
+  const job = await prisma.job.findUniqueOrThrow({ where: { onChainJobId } });
+  const wave =
+    matching?.wave ??
+    (await prisma.jobWave.findFirst({ where: { onChainJobId }, orderBy: { wave: "desc" } }))?.wave ??
+    0;
+  return { ...toClientJob(job), wave, acceptDeadline: Number(onChain.acceptDeadline) };
+}
+
+/** Jobs the session Assessor accepted that still await or hold an Assessment Report, newest first. */
+export async function listAssignedJobs(token: string | null | undefined) {
+  const { address } = await requireAuthSession(token);
+  return prisma.job.findMany({
+    where: { assessorAddress: address, status: { in: ["ASSIGNED", "REPORT_SUBMITTED"] } },
+    select: { onChainJobId: true, category: true, publicSummary: true, price: true, status: true },
+    orderBy: { updatedAt: "desc" },
+  });
 }

@@ -3,10 +3,12 @@ import { existsSync } from "node:fs";
 
 /** Builds ZK and Foundry artifacts once per checkout; suites that prove or deploy contracts need them. */
 export default function setup() {
-  if (!existsSync("public/circuits/ownershipCredential.zkey")) {
+  const circuits = ["ownershipCredential", "assessorCredential"];
+  if (circuits.some((name) => !existsSync(`public/circuits/${name}.zkey`))) {
     execFileSync("bash", ["circuits/build.sh"], { stdio: "inherit" });
   }
-  if (!existsSync("contracts/out/JobMarket.sol/JobMarket.json")) {
+  const contracts = ["JobMarket", "AssessorRegistry"];
+  if (contracts.some((name) => !existsSync(`contracts/out/${name}.sol/${name}.json`))) {
     execFileSync("pnpm", ["build:contracts"], { stdio: "inherit" });
   }
 }

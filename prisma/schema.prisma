@@ -15,14 +15,33 @@ model Session {
   createdAt DateTime @default(now())
 }
 
+/// Approved Assessor: contact details for the Client after assignment, base location for the Matcher.
 model Assessor {
-  id             String   @id @default(cuid())
-  walletAddress  String   @unique
-  commitmentHash String   @unique
-  latitude       Float?
-  longitude      Float?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                 String    @id @default(cuid())
+  /// EIP-55 checksummed (viem `getAddress`), the canonical form of every address column.
+  walletAddress      String    @unique
+  commitmentHash     String    @unique
+  name               String
+  email              String
+  phone              String
+  /// Base location as entered by the Assessor.
+  baseLocation       String
+  /// Geocoded base location for the Matcher's Haversine filter.
+  latitude           Float
+  longitude          Float
+  /// Certified asset category bitmask (bit i = `ASSET_CATEGORIES[i]`).
+  categories         Int
+  /// True once an `AssessorRegistered` receipt is recorded; false again after `AssessorRevoked`.
+  active             Boolean   @default(false)
+  registrationTxHash String?
+  registeredAt       DateTime?
+  revocationTxHash   String?
+  revocationReason   String?
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([active])
 }
 
 model Job {
@@ -63,4 +82,72 @@ model OwnershipCredential {
   createdAt     DateTime  @default(now())
 
   @@index([clientAddress])
+}
+
+enum AssessorApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Assessor application reviewed by a Super Admin. Approval signs an Issuer Credential.
+model AssessorApplication {
+  id                 String                    @id @default(cuid())
+  walletAddress      String
+  name               String
+  email              String
+  phone              String
+  baseLocation       String
+  latitude           Float
+  longitude          Float
+  categories         Int
+  /// Licence number; only its Poseidon hash (`licenceHash`) enters the Credential. Never on chain.
+  licenceNumber      String
+  /// IPFS CID of the AES-256-GCM encrypted licence document (uploaded via `/api/ipfs`).
+  licenceCid         String
+  /// AES-256 key (base64) for the licence document. Shown only to Super Admins.
+  licenceKey         String
+  /// Poseidon(assessorSecret); the secret stays in the Assessor's browser.
+  assessorCommitment String
+  status             AssessorApplicationStatus @default(PENDING)
+  /// Signed `IssuedAssessorCredential` JSON (see src/lib/assessor-credential.ts), set on approval.
+  credential         Json?
+  rejectionReason    String?
+  reviewedBy         String?
+  reviewedAt         DateTime?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  @@index([walletAddress])
+  @@index([status])
+}
+
+/// Matcher wave published for a Job via `JobMarket.publishWave` (1: <= 20 km, 2: <= 50 km, 3: open to all).
+model JobWave {
+  id           String   @id @default(cuid())
+  onChainJobId Int
+  wave         Int
+  /// Cumulative StandardMerkleTree root over `["uint256","address"]` leaves (zero hash when empty).
+  inviteRoot   String
+  openToAll    Boolean
+  /// Null while the `publishWave` transaction is in flight (the row claims the wave).
+  txHash       String?
+  publishedAt  DateTime
+
+  @@unique([onChainJobId, wave])
+}
+
+/// Assessor invited to a Job by the Matcher, with the wave that first invited them.
+model JobInvite {
+  id              String    @id @default(cuid())
+  onChainJobId    Int
+  assessorAddress String
+  wave            Int
+  /// Haversine distance from the Assessor's base location; null when the Job location was not geocoded.
+  distanceKm      Float?
+  emailedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([onChainJobId, assessorAddress])
+  @@index([assessorAddress])
 }

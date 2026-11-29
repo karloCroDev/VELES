@@ -23,7 +23,7 @@ import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential"
 import { decryptJobPayload, encryptJobPayload } from "@/lib/job-encryption";
 import { jobMarketAbi } from "@/lib/job-market";
 import { mockEurcAbi } from "@/lib/meurc";
-import { foundryArtifact, startAnvil } from "./helpers/anvil";
+import { foundryArtifact, offsetJobIds, startAnvil } from "./helpers/anvil";
 
 // Stub external services at the adapter seam only.
 const pinned = new Map<string, Uint8Array>();
@@ -84,7 +84,22 @@ beforeAll(async () => {
   const registry = await getRegistryPublicKey(REGISTRY_KEY);
   meurc = await deploy("MockEURC");
   const verifier = await deploy("OwnershipCredentialVerifier");
-  jobMarket = await deploy("JobMarket", [meurc, verifier, BigInt(registry.ax), BigInt(registry.ay), SUPER_ADMIN.address]);
+  // Real verifier, but no Assessor registration here: posting only needs the registry address.
+  const assessorRegistry = await deploy("AssessorRegistry", [
+    await deploy("AssessorCredentialVerifier"),
+    0n,
+    0n,
+    SUPER_ADMIN.address,
+  ]);
+  jobMarket = await deploy("JobMarket", [
+    meurc,
+    verifier,
+    assessorRegistry,
+    BigInt(registry.ax),
+    BigInt(registry.ay),
+    SUPER_ADMIN.address,
+  ]);
+  await offsetJobIds(anvil, jobMarket);
 
   vi.stubEnv("CHAIN_ID", "31337");
   vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);

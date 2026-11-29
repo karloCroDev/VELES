@@ -2,13 +2,18 @@
  * Pure Assessor-side logic (validation, bitmasks, fee split, payout stats).
  * Kept free of React so it can be unit-tested in Vitest's node environment.
  */
+import { formatUnits } from "viem";
 import { z } from "zod";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
+import type { AssessorProof, IssuedAssessorCredential } from "@/lib/assessor-credential";
+import { PLATFORM_FEE_PERCENT } from "@/lib/job-market";
+import { MEURC_DECIMALS } from "@/lib/meurc";
+import type { AssessorOffer } from "@/lib/matcher";
 import { ASSESSOR_CATEGORIES, type Payout } from "./data";
 
 /* ------------------------------------------------------------------ Fees */
 
-/** Platform fee withheld at payout (Figma: "Naknada platforme (10%)"). */
-export const PLATFORM_FEE_PERCENT = 10;
+export { PLATFORM_FEE_PERCENT };
 
 export function splitPayout(grossMeurc: number) {
   const fee = Math.round((grossMeurc * PLATFORM_FEE_PERCENT) / 100);
@@ -62,6 +67,7 @@ export const APPLICATION_FIELD_LABELS = {
   phone: "telefon",
   baseAddress: "baznu adresu",
   categories: "kategorije",
+  licenceNumber: "broj licence",
   licence: "licencu",
   consent: "pristanak",
 } as const;
@@ -95,6 +101,7 @@ export const assessorApplicationSchema = z.object({
   categories: z
     .array(z.number().int().min(0).max(13))
     .min(1, "Odaberite barem jednu kategoriju za koju imate licencu."),
+  licenceNumber: z.string().trim().min(3, "Upišite broj licence. Ostaje skriven, na lanac ide samo njegov hash."),
   licence: z
     .custom<UploadedFileMeta | null>()
     .superRefine((file, ctx) => {
@@ -139,6 +146,84 @@ export function validateAssessorApplication(values: AssessorApplicationValues): 
     if (!errors[key]) errors[key] = issue.message;
   }
   return { ok: false, errors };
+}
+
+/** Server Action input for `submitAssessorApplicationAction`; the licence PDF is already encrypted and pinned. */
+export function toApplicationInput(
+  values: AssessorApplicationValues,
+  upload: { licenceCid: string; licenceKey: string; assessorCommitment: string }
+) {
+  return {
+    name: values.onChainName.trim(),
+    email: values.email.trim(),
+    phone: values.phone.trim(),
+    baseLocation: values.baseAddress.trim(),
+    categories: categoryBitmask(values.categories),
+    licenceNumber: values.licenceNumber.trim(),
+    ...upload,
+  };
+}
+
+/* ------------------------------------------------------------------ JSON backup of assessorSecret + Credential */
+
+// Typed against `IssuedAssessorCredential` so the hand-written shape cannot drift from it.
+const credentialSchema: z.ZodType<IssuedAssessorCredential> = z.object({
+  name: z.string(),
+  categories: z.number().int(),
+  expiry: z.number().int(),
+  licenceHash: z.string(),
+  assessorCommitment: z.string(),
+  issuerKey: z.object({ ax: z.string(), ay: z.string() }),
+  signature: z.object({ r8x: z.string(), r8y: z.string(), s: z.string() }),
+});
+
+/** localStorage key of the browser-held assessorSecret for a wallet. */
+export function assessorSecretStorageKey(address: string): string {
+  return `veles:assessorSecret:${address.toLowerCase()}`;
+}
+
+/** localStorage key of a sent `register` tx hash not yet recorded by the server (survives reloads). */
+export function registerTxStorageKey(address: string): string {
+  return `veles:assessorRegisterTx:${address.toLowerCase()}`;
+}
+
+export interface AssessorBackup {
+  assessorSecret: string;
+  credential: IssuedAssessorCredential | null;
+}
+
+/** Before approval the file holds only the secret; afterwards it is a full `AssessorCredentialData`. */
+export function assessorBackupJson(assessorSecret: string, credential: IssuedAssessorCredential | null): string {
+  return JSON.stringify({ ...credential, assessorSecret }, null, 2);
+}
+
+export function parseAssessorBackup(text: string): AssessorBackup {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("Datoteka nije valjan JSON izvoz tajne procjenitelja.");
+  }
+  const secret = z.object({ assessorSecret: z.string().regex(/^\d{1,78}$/) }).safeParse(raw);
+  if (!secret.success) throw new Error("U datoteci nema valjanog assessorSecret.");
+  const credential = credentialSchema.safeParse(raw);
+  return { assessorSecret: secret.data.assessorSecret, credential: credential.success ? credential.data : null };
+}
+
+/** `AssessorRegistry.register` struct; `name` is public signal 3 (`nameField`). */
+export function registerArgs(
+  proof: Pick<AssessorProof, "nullifier" | "publicSignals" | "calldata">,
+  credential: Pick<IssuedAssessorCredential, "categories" | "expiry">,
+  timestamp: bigint
+) {
+  return {
+    nullifier: BigInt(proof.nullifier),
+    name: BigInt(proof.publicSignals[3]),
+    categories: BigInt(credential.categories),
+    expiry: BigInt(credential.expiry),
+    timestamp,
+    ...proof.calldata,
+  };
 }
 
 const COUNT_WORDS = ["", "Jedno", "Dva", "Tri", "Četiri", "Pet", "Šest", "Sedam"];
@@ -239,4 +324,45 @@ export function payoutsToCsv(payouts: readonly Payout[]): string {
 export function formatCountdown(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Offer card countdown to `acceptDeadline` (unix seconds). */
+export function offerDeadlineLabel(acceptDeadline: number, nowSeconds: number): string {
+  const left = acceptDeadline - nowSeconds;
+  return left > 0 ? `ističe za ${formatCountdown(left)}` : "rok za prihvaćanje istekao";
+}
+
+/** Job Card copy for a Matcher offer (`listAssessorOffersAction`). */
+export function toOfferView(offer: AssessorOffer) {
+  return {
+    id: String(offer.onChainJobId),
+    icon: ASSET_CATEGORIES[offer.category]?.icon ?? "help",
+    title: offer.categoryLabel,
+    summary: offer.publicSummary,
+    netMeurc: Number(formatUnits(BigInt(offer.netPayout), MEURC_DECIMALS)),
+    distanceLabel: offer.distanceKm === null ? "udaljenost nepoznata" : `~${Math.round(offer.distanceKm)} km`,
+    waveLabel: offer.openToAll ? `val ${offer.wave} · otvoreno svima` : `val ${offer.wave}`,
+  };
+}
+
+const ACCEPT_JOB_REVERTS: Record<string, string> = {
+  JobNotOpen: "Drugi procjenitelj potvrdio je transakciju prije vas. Iznos vam nije naplaćen, platili ste samo gas.",
+  AcceptWindowClosed: "Rok za prihvaćanje ovog posla je istekao.",
+  NotInvited: "Još niste pozvani u trenutnom valu.",
+  NotEligibleAssessor: "Vaša vjerodajnica ne pokriva ovu kategoriju ili je opozvana.",
+};
+
+/** Maps a decoded `JobMarket.acceptJob` revert (by error name in the viem message) to Croatian copy. */
+export function acceptJobErrorMessage(err: unknown): { takenByOther: boolean; message: string } {
+  const text = err instanceof Error ? err.message : String(err);
+  const name = Object.keys(ACCEPT_JOB_REVERTS).find((n) => text.includes(n));
+  return { takenByOther: name === "JobNotOpen", message: name ? ACCEPT_JOB_REVERTS[name] : text };
+}
+
+/** E-mail link `?job=<id>`: that offer goes first; `missing` names it when it is no longer offered. */
+export function focusOffers<T extends { onChainJobId: number }>(offers: T[], jobParam: string | undefined) {
+  if (!jobParam) return { offers, missing: null };
+  const linked = offers.find((o) => String(o.onChainJobId) === jobParam);
+  if (!linked) return { offers, missing: jobParam };
+  return { offers: [linked, ...offers.filter((o) => o !== linked)], missing: null };
 }

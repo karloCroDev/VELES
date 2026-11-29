@@ -2,8 +2,16 @@
  * Registry ownership Credential: shape, Poseidon hashing, and Groth16 proving for the
  * `ownershipCredential` circuit. Runs in the browser (Client proves ownership) and in Node tests.
  */
-import { buildPoseidon } from "circomlibjs";
-import * as snarkjs from "snarkjs";
+import {
+  poseidonHash,
+  packUtf8,
+  proveGroth16,
+  type EddsaPublicKey,
+  type EddsaSignature,
+  type Groth16Calldata,
+} from "@/lib/zk";
+
+export { SNARK_SCALAR_FIELD } from "@/lib/zk";
 
 /** Static artifacts built by `pnpm build:circuits` into `public/circuits/`. */
 export const OWNERSHIP_ARTIFACT_PATHS = {
@@ -12,13 +20,8 @@ export const OWNERSHIP_ARTIFACT_PATHS = {
   vkey: "/circuits/ownershipCredential.vkey.json",
 } as const;
 
-/** BN254 scalar field order: every circuit signal must stay below it. */
-export const SNARK_SCALAR_FIELD =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
-
 /** Registry BabyJubJub public key. */
-// A type alias, not an interface, so it stays assignable to Prisma `Json`.
-export type RegistryPublicKey = { ax: string; ay: string };
+export type RegistryPublicKey = EddsaPublicKey;
 
 /** Decimal-string field elements, ready for JSON download and circuit input. */
 export interface OwnershipCredentialData {
@@ -31,7 +34,7 @@ export interface OwnershipCredentialData {
   /** Unix seconds. */
   expiry: number;
   registryKey: RegistryPublicKey;
-  signature: { r8x: string; r8y: string; s: string };
+  signature: EddsaSignature;
 }
 
 export interface OwnershipProof {
@@ -39,36 +42,12 @@ export interface OwnershipProof {
   publicSignals: string[];
   vehicleCommitment: string;
   /** Arguments for `JobMarket.postJob` / the Solidity verifier. */
-  calldata: {
-    a: readonly [bigint, bigint];
-    b: readonly [readonly [bigint, bigint], readonly [bigint, bigint]];
-    c: readonly [bigint, bigint];
-  };
+  calldata: Groth16Calldata;
 }
-
-type Poseidon = Awaited<ReturnType<typeof buildPoseidon>>;
-let poseidonPromise: Promise<Poseidon> | null = null;
-
-async function poseidonHash(inputs: bigint[]): Promise<bigint> {
-  poseidonPromise ??= buildPoseidon();
-  const poseidon = await poseidonPromise;
-  return poseidon.F.toObject(poseidon(inputs)) as bigint;
-}
-
-const CHUNK_BYTES = 31;
-const MAX_IDENTIFIER_BYTES = CHUNK_BYTES * 3;
 
 /** Poseidon hash of a normalized VIN, registration plate, or vessel number (UTF-8, <= 93 bytes). */
 export async function hashAssetIdentifier(identifier: string): Promise<string> {
-  const bytes = new TextEncoder().encode(identifier);
-  if (bytes.length === 0 || bytes.length > MAX_IDENTIFIER_BYTES) {
-    throw new Error("Asset identifier must be 1-93 UTF-8 bytes");
-  }
-  const chunks = [0n, 0n, 0n];
-  bytes.forEach((byte, i) => {
-    chunks[Math.floor(i / CHUNK_BYTES)] = (chunks[Math.floor(i / CHUNK_BYTES)] << 8n) | BigInt(byte);
-  });
-  return (await poseidonHash(chunks)).toString();
+  return (await poseidonHash(packUtf8(identifier, 3))).toString();
 }
 
 /** Message the Registry signs: Poseidon(vinHash, category, salt, Poseidon(clientAddress), expiry). */
@@ -112,23 +91,6 @@ export async function proveOwnership(
     sigR8y: credential.signature.r8y,
     sigS: credential.signature.s,
   };
-  const { proof, publicSignals } = (await snarkjs.groth16.fullProve(input, artifacts.wasm, artifacts.zkey)) as {
-    proof: { pi_a: string[]; pi_b: string[][]; pi_c: string[] };
-    publicSignals: string[];
-  };
-  const n = (x: string) => BigInt(x);
-  return {
-    proof,
-    publicSignals,
-    vehicleCommitment: publicSignals[0],
-    calldata: {
-      a: [n(proof.pi_a[0]), n(proof.pi_a[1])],
-      // The Solidity verifier expects each G2 coordinate pair reversed.
-      b: [
-        [n(proof.pi_b[0][1]), n(proof.pi_b[0][0])],
-        [n(proof.pi_b[1][1]), n(proof.pi_b[1][0])],
-      ],
-      c: [n(proof.pi_c[0]), n(proof.pi_c[1])],
-    },
-  };
+  const { proof, publicSignals, calldata } = await proveGroth16(input, artifacts);
+  return { proof, publicSignals, vehicleCommitment: publicSignals[0], calldata };
 }
