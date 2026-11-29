@@ -1,7 +1,6 @@
-import { createPublicClient, getAddress, http, isAddress } from "viem";
+import { createPublicClient, getAddress, http, isAddress, parseAbi } from "viem";
 import { anvil, sepolia } from "viem/chains";
 import { ANVIL_DEFAULT_RPC_URL, SEPOLIA_DEFAULT_RPC_URL } from "@/lib/web3-config";
-import { jobMarketAbi } from "@/lib/job-market";
 
 /** Server-side RPC client for the configured chain (`CHAIN_ID`), read per call. */
 export function getPublicClient() {
@@ -30,10 +29,22 @@ export function getAssessorRegistryAddress(): `0x${string}` {
   return getAddress(value);
 }
 
-/** Checks `JobMarket.hasRole(SUPER_ADMIN, address)` on chain. */
-export async function hasSuperAdminRole(address: `0x${string}`): Promise<boolean> {
+/** OpenZeppelin AccessControl reads shared by JobMarket and AssessorRegistry. */
+const accessControlAbi = parseAbi([
+  "function SUPER_ADMIN() view returns (bytes32)",
+  "function hasRole(bytes32 role, address account) view returns (bool)",
+]);
+
+/**
+ * Checks `hasRole(SUPER_ADMIN, address)` on the contract that governs the action: JobMarket
+ * (Registry Credentials, prices) or AssessorRegistry (Assessor review, revocation, Issuer key).
+ */
+export async function hasSuperAdminRole(
+  address: `0x${string}`,
+  contract: "JobMarket" | "AssessorRegistry" = "JobMarket"
+): Promise<boolean> {
   const client = getPublicClient();
-  const jobMarket = getJobMarketAddress();
-  const role = await client.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "SUPER_ADMIN" });
-  return client.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "hasRole", args: [role, address] });
+  const target = contract === "JobMarket" ? getJobMarketAddress() : getAssessorRegistryAddress();
+  const role = await client.readContract({ address: target, abi: accessControlAbi, functionName: "SUPER_ADMIN" });
+  return client.readContract({ address: target, abi: accessControlAbi, functionName: "hasRole", args: [role, address] });
 }

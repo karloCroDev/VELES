@@ -1,6 +1,6 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { prisma } from "@/server/db";
 import { buildSiweMessageParams, createSiweNonceRecord, verifySiweAndCreateSession } from "@/server/siwe-session";
 import { SuperAdminRequiredError } from "@/server/registry";
@@ -26,6 +26,8 @@ const SUPER_ADMIN = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb
 // Anvil #4 / #5: other suites use #1-#3 against the same database in parallel.
 const ASSESSOR = privateKeyToAccount("0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a");
 const STRANGER = privateKeyToAccount("0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba");
+// SUPER_ADMIN on AssessorRegistry only (not on JobMarket); fresh key, Anvil #0-#5 are shared.
+const REGISTRY_ADMIN = privateKeyToAccount(generatePrivateKey());
 const ISSUER_KEY = "0x" + "33".repeat(32);
 const ARTIFACTS = {
   wasm: path.resolve("public/circuits/assessorCredential.wasm"),
@@ -48,7 +50,12 @@ async function sessionToken(account: PrivateKeyAccount): Promise<string> {
 
 let anvil: Awaited<ReturnType<typeof startAnvil>>;
 let registry: `0x${string}`;
-const tokens: Record<"admin" | "assessor" | "stranger", string> = { admin: "", assessor: "", stranger: "" };
+const tokens: Record<"admin" | "registryAdmin" | "assessor" | "stranger", string> = {
+  admin: "",
+  registryAdmin: "",
+  assessor: "",
+  stranger: "",
+};
 const wallets = [ASSESSOR.address, STRANGER.address];
 
 async function deploy(contract: string, args: unknown[] = []): Promise<`0x${string}`> {
@@ -76,6 +83,17 @@ beforeAll(async () => {
   ]);
   const jobMarket = await deploy("JobMarket", [meurc, ownershipVerifier, registry, 1n, 2n, SUPER_ADMIN.address]);
 
+  const role = await anvil.publicClient.readContract({ address: registry, abi: assessorRegistryAbi, functionName: "SUPER_ADMIN" });
+  await anvil.publicClient.waitForTransactionReceipt({
+    hash: await anvil.wallet(SUPER_ADMIN).writeContract({
+      address: registry,
+      abi: foundryArtifact("AssessorRegistry").abi,
+      functionName: "grantRole",
+      args: [role, REGISTRY_ADMIN.address],
+    } as never),
+  });
+  await anvil.publicClient.request({ method: "anvil_setBalance" as never, params: [REGISTRY_ADMIN.address, "0x56BC75E2D63100000"] as never });
+
   vi.stubEnv("CHAIN_ID", "31337");
   vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);
   vi.stubEnv("JOB_MARKET_ADDRESS", jobMarket);
@@ -86,6 +104,7 @@ beforeAll(async () => {
   tokens.admin = await sessionToken(SUPER_ADMIN);
   tokens.assessor = await sessionToken(ASSESSOR);
   tokens.stranger = await sessionToken(STRANGER);
+  tokens.registryAdmin = await sessionToken(REGISTRY_ADMIN);
 }, 60_000);
 
 afterAll(async () => {
@@ -168,6 +187,7 @@ describe("Assessor registration sync", () => {
 
   it("lists Assessors with their on-chain Credential for Super Admins only", async () => {
     await expect(listAssessors(tokens.assessor)).rejects.toBeInstanceOf(SuperAdminRequiredError);
+    expect((await listAssessors(tokens.registryAdmin)).map((a) => a.walletAddress)).toContain(ASSESSOR.address);
     const mine = (await listAssessors(tokens.admin)).find((a) => a.walletAddress === ASSESSOR.address);
     expect(mine).toMatchObject({
       name: "Ivan Horvat",
@@ -183,10 +203,11 @@ describe("Assessor registration sync", () => {
 
 describe("Assessor revocation sync", () => {
   it("records a revokeAssessor receipt for Super Admins and drops the Assessor from the eligible list", async () => {
-    const txHash = await send(SUPER_ADMIN, "revokeAssessor", [ASSESSOR.address, "Licenca oduzeta"]);
+    // Revocation is governed by SUPER_ADMIN on AssessorRegistry, not on JobMarket.
+    const txHash = await send(REGISTRY_ADMIN, "revokeAssessor", [ASSESSOR.address, "Licenca oduzeta"]);
     await expect(recordAssessorRevocation(tokens.assessor, txHash)).rejects.toBeInstanceOf(SuperAdminRequiredError);
 
-    const revoked = await recordAssessorRevocation(tokens.admin, txHash);
+    const revoked = await recordAssessorRevocation(tokens.registryAdmin, txHash);
     expect(revoked).toMatchObject({ walletAddress: ASSESSOR.address, active: false, revocationReason: "Licenca oduzeta" });
     expect(revoked.revokedAt).toBeInstanceOf(Date);
     expect(await listEligibleAssessors(3)).toEqual([]);

@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as snarkjs from "snarkjs";
-import { zeroAddress } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { prisma } from "@/server/db";
 import {
@@ -76,14 +75,18 @@ async function cleanup() {
 
 beforeAll(async () => {
   anvil = await startAnvil();
-  const meurc = await deploy("MockEURC");
-  const verifier = await deploy("OwnershipCredentialVerifier");
-  // Only the SUPER_ADMIN role is read here, so no AssessorRegistry is wired in.
-  const jobMarket = await deploy("JobMarket", [meurc, verifier, zeroAddress, 1n, 2n, SUPER_ADMIN.address]);
+  // Assessor review is governed by SUPER_ADMIN on AssessorRegistry; only that role is read here.
+  const issuer = await getIssuerPublicKey(ISSUER_KEY);
+  const assessorRegistry = await deploy("AssessorRegistry", [
+    await deploy("AssessorCredentialVerifier"),
+    BigInt(issuer.ax),
+    BigInt(issuer.ay),
+    SUPER_ADMIN.address,
+  ]);
 
   vi.stubEnv("CHAIN_ID", "31337");
   vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);
-  vi.stubEnv("JOB_MARKET_ADDRESS", jobMarket);
+  vi.stubEnv("ASSESSOR_REGISTRY_ADDRESS", assessorRegistry);
   vi.stubEnv("ISSUER_EDDSA_PRIVATE_KEY", ISSUER_KEY);
   vi.stubEnv("REGISTRY_EDDSA_PRIVATE_KEY", REGISTRY_KEY);
 

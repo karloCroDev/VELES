@@ -126,7 +126,7 @@ export async function submitAssessorApplication(
 }
 
 export async function listAssessorApplications(token: string | null | undefined): Promise<AssessorApplicationView[]> {
-  await requireSuperAdmin(token);
+  await requireSuperAdmin(token, "AssessorRegistry");
   const rows = await prisma.assessorApplication.findMany({ orderBy: { createdAt: "desc" }, take: 100 });
   return rows.map(toView);
 }
@@ -136,7 +136,7 @@ export async function getAssessorApplicationDocument(
   token: string | null | undefined,
   applicationId: string
 ): Promise<{ licenceCid: string; licenceKey: string }> {
-  await requireSuperAdmin(token);
+  await requireSuperAdmin(token, "AssessorRegistry");
   const row = await prisma.assessorApplication.findUnique({
     where: { id: applicationId },
     select: { licenceCid: true, licenceKey: true },
@@ -179,7 +179,7 @@ export async function approveAssessorApplication(
   token: string | null | undefined,
   input: z.input<typeof approveSchema>
 ): Promise<AssessorApplicationView> {
-  const session = await requireSuperAdmin(token);
+  const session = await requireSuperAdmin(token, "AssessorRegistry");
   const { applicationId, expiry } = approveSchema.parse(input);
   const row = await findPending(applicationId);
   const credential = await signAssessorCredential({
@@ -217,7 +217,7 @@ export async function rejectAssessorApplication(
   token: string | null | undefined,
   input: z.input<typeof rejectSchema>
 ): Promise<AssessorApplicationView> {
-  const session = await requireSuperAdmin(token);
+  const session = await requireSuperAdmin(token, "AssessorRegistry");
   const { applicationId, reason } = rejectSchema.parse(input);
   await findPending(applicationId);
   const updated = await prisma.assessorApplication.update({
@@ -297,7 +297,7 @@ export async function recordAssessorRegistration(token: string | null | undefine
 
 /** Super Admin only: verifies a `revokeAssessor` receipt and stores the reason. */
 export async function recordAssessorRevocation(token: string | null | undefined, txHash: string): Promise<Assessor> {
-  await requireSuperAdmin(token);
+  await requireSuperAdmin(token, "AssessorRegistry");
   const { hash, event } = await registryEvent(txHash, "AssessorRevoked");
   return prisma.assessor.update({
     where: { walletAddress: event.args.assessor },
@@ -344,7 +344,7 @@ export interface AssessorView {
 
 /** Super Admin only: every approved Assessor, newest first, with its on-chain status. */
 export async function listAssessors(token: string | null | undefined): Promise<AssessorView[]> {
-  await requireSuperAdmin(token);
+  await requireSuperAdmin(token, "AssessorRegistry");
   const rows = await prisma.assessor.findMany({ orderBy: { createdAt: "desc" } });
   const client = getPublicClient();
   const registry = getAssessorRegistryAddress();
