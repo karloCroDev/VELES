@@ -91,7 +91,28 @@ export async function readAndSyncJob(onChainJobId: number) {
   if (job.client === zeroAddress) throw new JobNotFoundError("Job is not on the configured JobMarket");
   const status = JOB_STATUSES[job.status];
   const assessorAddress = job.assessor === zeroAddress ? null : getAddress(job.assessor);
-  await prisma.job.updateMany({ where: { onChainJobId }, data: { status, assessorAddress } });
+  const data = { status, assessorAddress, acceptDeadline: job.acceptDeadline };
+  await prisma.$transaction(async (tx) => {
+    // Open again after an assignment or with a new deadline: `reclaimMissed(jobId, true)`. The
+    // conditional update lets one request win; it drops the old waves so the Matcher restarts at Wave 1.
+    const reopened =
+      status === "OPEN" &&
+      (
+        await tx.job.updateMany({
+          where: {
+            onChainJobId,
+            OR: [{ assessorAddress: { not: null } }, { acceptDeadline: { not: job.acceptDeadline } }],
+          },
+          data,
+        })
+      ).count > 0;
+    if (reopened) {
+      await tx.jobWave.deleteMany({ where: { onChainJobId } });
+      await tx.jobInvite.deleteMany({ where: { onChainJobId } });
+    } else {
+      await tx.job.updateMany({ where: { onChainJobId }, data });
+    }
+  });
   return { ...job, status, assessorAddress };
 }
 

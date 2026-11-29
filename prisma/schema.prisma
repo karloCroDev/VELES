@@ -51,7 +51,16 @@ model Job {
   assessorAddress String?
   txHash          String   @unique
   status          String   @default("OPEN")
+  /// keccak256 of the encrypted Assessment Report, mirrored from the `ReportSubmitted` event.
   reportHash      String?
+  /// IPFS CID of the encrypted Assessment Report, mirrored from the `ReportSubmitted` event.
+  reportCid       String?
+  /// AES-256-GCM key (base64) for the Assessment Report. Released only to the Client (and a Super Admin while Disputed).
+  reportKey       String?
+  /// Client's reason for the dispute. Off-chain only.
+  disputeReason   String?
+  /// Last mirrored on-chain `acceptDeadline` (unix seconds); a change on an Open Job marks `reclaimMissed(jobId, true)`.
+  acceptDeadline  BigInt?
   category        Int
   /// Escrowed mEURC base units (uint256 as decimal string).
   price           String

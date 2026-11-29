@@ -95,9 +95,10 @@ export interface WaveState {
  */
 export async function advanceJobWaves(onChainJobId: number, now: Date = new Date()): Promise<WaveState> {
   const job = await prisma.job.findUniqueOrThrow({ where: { onChainJobId } });
+  // Sync first: a reopened Job has its old waves dropped here.
+  const { status } = await readAndSyncJob(onChainJobId);
   const latest = await prisma.jobWave.findFirst({ where: { onChainJobId }, orderBy: { wave: "desc" } });
   const current = latest?.wave ?? 0;
-  const { status } = await readAndSyncJob(onChainJobId);
   if (
     status !== "OPEN" ||
     current >= LAST_WAVE ||
