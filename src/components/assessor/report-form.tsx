@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { usePublicClient, useWalletClient } from "wagmi";
 import { Button } from "@/components/ui";
 import { Callout, SectionCard } from "@/components/domain";
-import { getConfiguredJobMarketAddress, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import { useNowSeconds } from "@/components/domain/use-now-seconds";
+import { AUTO_RELEASE_WINDOW_SECONDS, getConfiguredJobMarketAddress, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { recordSubmittedReportAction, syncJobStatusAction } from "@/server/actions/jobs";
 import {
   encryptReportFile,
@@ -56,7 +57,7 @@ function rememberPendingReport(onChainJobId: number, value: { txHash: string; ke
  * `/api/ipfs`, `submitReport(jobId, reportHash, reportCid)` goes on chain and the key to the server.
  * After submission it counts down the auto-release window and offers `claimAutoRelease`.
  */
-export function ReportSubmissionCard({ job }: { job: ReportJob }) {
+export function AssessmentReportCard({ job }: { job: ReportJob }) {
   const router = useRouter();
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
@@ -65,15 +66,15 @@ export function ReportSubmissionCard({ job }: { job: ReportJob }) {
   const [state, setState] = React.useState<SubmitState>("idle");
   const [txHash, setTxHash] = React.useState<string | null>(null);
   const [unsaved, setUnsaved] = React.useState<{ txHash: string; key: string } | null>(null);
-  const [now, setNow] = React.useState(() => Math.floor(Date.now() / 1000));
+  // Ticks through the "submit" and "awaitingClient" countdowns of `reportPhase`.
+  const now = useNowSeconds(
+    job.status === "ASSIGNED"
+      ? job.reportDeadline
+      : job.status === "REPORT_SUBMITTED"
+        ? job.reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS
+        : 0
+  );
   const { phase, secondsLeft } = reportPhase(job, now);
-  const ticking = phase === "submit" || phase === "awaitingClient";
-
-  React.useEffect(() => {
-    if (!ticking) return;
-    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => window.clearInterval(t);
-  }, [ticking]);
 
   const saveReport = React.useCallback(
     async (pending: { txHash: string; key: string }) => {

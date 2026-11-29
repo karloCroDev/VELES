@@ -7,6 +7,7 @@ import { formatUnits } from "viem";
 import { usePublicClient, useWalletClient } from "wagmi";
 import { Button, MaterialIcon } from "@/components/ui";
 import { ASSET_CATEGORIES, Callout, FilterTab, FilterTabs, GroupTitle, JobCard, StatTile } from "@/components/domain";
+import { useNowSeconds } from "@/components/domain/use-now-seconds";
 import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { syncJobStatusAction } from "@/server/actions/jobs";
@@ -36,15 +37,9 @@ function OfferCard({ offer, linked }: { offer: AssessorOffer; linked: boolean })
   const { data: walletClient } = useWalletClient();
   const [pending, setPending] = React.useState(false);
   const [failure, setFailure] = React.useState<{ takenByOther: boolean; message: string } | null>(null);
-  const [now, setNow] = React.useState(() => Math.floor(Date.now() / 1000));
+  const now = useNowSeconds(offer.acceptDeadline);
   const view = toOfferView(offer);
   const closed = now >= offer.acceptDeadline;
-
-  React.useEffect(() => {
-    if (closed) return;
-    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => window.clearInterval(t);
-  }, [closed]);
 
   const onAccept = async () => {
     if (pending) return;

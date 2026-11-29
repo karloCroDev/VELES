@@ -15,10 +15,10 @@ import { useRouter } from "next/navigation";
 import { usePublicClient, useWalletClient } from "wagmi";
 import { formatCountdown } from "@/components/assessor/logic";
 import { Callout } from "@/components/domain";
-import { keccak256 } from "viem";
-import { decryptReportPdf } from "@/components/admin/report";
-import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
-import { cn, ipfsGatewayUrl } from "@/lib/utils";
+import { useNowSeconds } from "@/components/domain/use-now-seconds";
+import { fetchAndVerifyReport } from "@/lib/job-encryption";
+import { AUTO_RELEASE_WINDOW_SECONDS, getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
+import { cn } from "@/lib/utils";
 import { getReportSecretsAction, recordDisputeReasonAction, syncJobStatusAction } from "@/server/actions/jobs";
 import { advanceJobWavesAction } from "@/server/actions/matcher";
 import { acceptWindowState, matchingProgress, reclaimMissedState, reportDecisionWindow } from "./data";
@@ -56,17 +56,6 @@ export function CopyJobLinkButton() {
       )}
     </Button>
   );
-}
-
-/** Current unix time, ticking every second until `stop` is true. */
-function useNowSeconds(stop = false) {
-  const [now, setNow] = React.useState(() => Math.floor(Date.now() / 1000));
-  React.useEffect(() => {
-    if (stop) return;
-    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => window.clearInterval(t);
-  }, [stop]);
-  return now;
 }
 
 /** Simulates, sends and awaits a Client `JobMarket` call, then mirrors the on-chain status into PostgreSQL. */
@@ -126,14 +115,7 @@ export function ReportDownload({ jobId, fileName }: { jobId: string; fileName: s
     try {
       const result = await getReportSecretsAction(Number(jobId));
       if (!result.ok) throw new Error(result.error);
-      const { reportCid, reportKey, reportHash } = result.report;
-      const response = await fetch(ipfsGatewayUrl(reportCid));
-      if (!response.ok) throw new Error(`IPFS gateway HTTP ${response.status}`);
-      const ciphertext = new Uint8Array(await response.arrayBuffer());
-      if (keccak256(ciphertext) !== reportHash.toLowerCase()) {
-        throw new Error("Sadržaj s IPFS-a ne odgovara hashu izvještaja na lancu.");
-      }
-      const pdf = await decryptReportPdf(ciphertext, reportKey);
+      const pdf = await fetchAndVerifyReport(result.report);
       setUrl(URL.createObjectURL(new Blob([new Uint8Array(pdf)], { type: "application/pdf" })));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -187,8 +169,7 @@ export function ReportDecision({
 }) {
   const router = useRouter();
   const call = useClientJobMarketCall(jobId);
-  const [closed, setClosed] = React.useState(false);
-  const now = useNowSeconds(closed);
+  const now = useNowSeconds(submittedAt + AUTO_RELEASE_WINDOW_SECONDS);
   const { open, secondsLeft } = reportDecisionWindow(submittedAt, now);
   const [pending, setPending] = React.useState<"confirm" | "dispute" | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -197,10 +178,6 @@ export function ReportDecision({
   const [reasonError, setReasonError] = React.useState<string | null>(null);
   // openDispute is on chain but the reason is not recorded yet: a retry only records the reason.
   const [disputedOnChain, setDisputedOnChain] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!open) setClosed(true);
-  }, [open]);
 
   const confirm = async () => {
     if (pending) return;
@@ -329,15 +306,10 @@ export function ReclaimMissedActions({
 }) {
   const router = useRouter();
   const call = useClientJobMarketCall(jobId);
-  const [reached, setReached] = React.useState(false);
-  const now = useNowSeconds(reached);
+  const now = useNowSeconds(reportDeadline);
   const { reclaimable, secondsLeft } = reclaimMissedState(reportDeadline, now);
   const [pending, setPending] = React.useState<"refund" | "reopen" | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-
-  React.useEffect(() => {
-    if (reclaimable) setReached(true);
-  }, [reclaimable]);
 
   const reclaim = async (reopen: boolean) => {
     if (pending) return;
@@ -484,16 +456,10 @@ export function ExpireJobButton({
   const router = useRouter();
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
-  const [now, setNow] = React.useState(() => Math.floor(Date.now() / 1000));
+  const now = useNowSeconds(acceptDeadline);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const { expirable, secondsLeft } = acceptWindowState(acceptDeadline, now);
-
-  React.useEffect(() => {
-    if (expirable) return;
-    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => window.clearInterval(t);
-  }, [expirable]);
 
   const expire = async () => {
     if (pending) return;

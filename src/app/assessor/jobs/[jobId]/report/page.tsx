@@ -4,7 +4,7 @@ import { PageContent, TopBar } from "@/components/shell";
 import { ASSET_CATEGORIES, PageHeader, SectionCard, StatusBadge } from "@/components/domain";
 import { DecryptedJobDescription } from "@/components/assessor/job-description";
 import { escrowPayout, formatMeurc, PLATFORM_FEE_PERCENT } from "@/components/assessor/logic";
-import { ReportSubmissionCard } from "@/components/assessor/report-form";
+import { AssessmentReportCard } from "@/components/assessor/report-form";
 import { ReportProblemDialog } from "@/components/assessor/report-problem-dialog";
 import { DetailRow, Divider, Stepper, type StepItem } from "@/components/assessor/ui";
 import { AUTO_RELEASE_WINDOW_SECONDS } from "@/lib/job-market";
@@ -104,7 +104,7 @@ export default async function AssessorJobReportPage({ params }: Params) {
                 <DetailRow label="Lokacija vozila" value={job.location} />
               </dl>
             </SectionCard>
-            <ReportSubmissionCard
+            <AssessmentReportCard
               job={{
                 onChainJobId: job.onChainJobId,
                 status: job.status,
