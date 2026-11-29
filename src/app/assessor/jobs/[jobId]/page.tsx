@@ -59,7 +59,6 @@ export default async function AssessorJobPage({ params }: Params) {
               description="Dešifrirano u vašem pregledniku. Ključ ste dobili jer ste na lancu dodijeljeni procjenitelj."
             >
               <DecryptedJobDescription
-                gatewayUrl={process.env.PINATA_GATEWAY_URL || "https://gateway.pinata.cloud"}
                 cid={job.descriptionCid}
                 descriptionKey={job.descriptionKey}
               />

@@ -11,6 +11,7 @@ import {
   listAssessorApplicationsAction,
   rejectAssessorApplicationAction,
 } from "@/server/actions/assessors";
+import { ipfsGatewayUrl } from "@/lib/utils";
 import type { AssessorApplicationView } from "@/server/assessors";
 import { formatHrDate, shortAddress, validateExpiryDate } from "./logic";
 import {
@@ -48,7 +49,6 @@ const COLUMNS = [
   { key: "status", label: "Status", width: 126 },
 ];
 
-const IPFS_GATEWAY = process.env.NEXT_PUBLIC_IPFS_GATEWAY_URL ?? "https://gateway.pinata.cloud";
 
 /** One year from today, the server's default Credential validity. */
 function defaultExpiry(): string {
@@ -69,7 +69,7 @@ const submittedOn = (app: AssessorApplicationView) => formatHrDate(new Date(app.
 async function openLicence(applicationId: string) {
   const doc = await getAssessorApplicationDocumentAction(applicationId);
   if (!doc.ok) throw new Error(doc.error);
-  const response = await fetch(`${IPFS_GATEWAY}/ipfs/${doc.licenceCid}`);
+  const response = await fetch(ipfsGatewayUrl(doc.licenceCid));
   if (!response.ok) throw new Error("Licenca nije dostupna na IPFS-u.");
   const { decryptJobPayload } = await import("@/lib/job-encryption");
   const [pdf] = (await decryptJobPayload(new Uint8Array(await response.arrayBuffer()), doc.licenceKey)).photos;

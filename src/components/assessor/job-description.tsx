@@ -3,14 +3,13 @@
 import * as React from "react";
 import { MaterialIcon } from "@/components/ui";
 import { decryptJobPayload, type JobPayload } from "@/lib/job-encryption";
+import { ipfsGatewayUrl } from "@/lib/utils";
 
 /** Fetches the Client-encrypted description and photos from IPFS and decrypts them in the browser. */
 export function DecryptedJobDescription({
-  gatewayUrl,
   cid,
   descriptionKey,
 }: {
-  gatewayUrl: string;
   cid: string;
   descriptionKey: string;
 }) {
@@ -20,7 +19,7 @@ export function DecryptedJobDescription({
   React.useEffect(() => {
     let cancelled = false;
     (async () => {
-      const response = await fetch(`${gatewayUrl.replace(/\/$/, "")}/ipfs/${cid}`);
+      const response = await fetch(ipfsGatewayUrl(cid));
       if (!response.ok) throw new Error(`IPFS gateway HTTP ${response.status}`);
       const decrypted = await decryptJobPayload(new Uint8Array(await response.arrayBuffer()), descriptionKey);
       if (!cancelled) setPayload(decrypted);
@@ -30,7 +29,7 @@ export function DecryptedJobDescription({
     return () => {
       cancelled = true;
     };
-  }, [gatewayUrl, cid, descriptionKey]);
+  }, [cid, descriptionKey]);
 
   if (error) {
     return (
