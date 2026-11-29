@@ -22,8 +22,9 @@ vi.mock("@/server/adapters/nominatim", () => ({
 }));
 
 const SUPER_ADMIN = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
-const ASSESSOR = privateKeyToAccount("0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6");
-const STRANGER = privateKeyToAccount("0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a");
+// Anvil #4 / #5: other suites use #1-#3 against the same database in parallel.
+const ASSESSOR = privateKeyToAccount("0x47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a");
+const STRANGER = privateKeyToAccount("0x8b3a350cf5c34c9194ca85829a2df0ec3153be0318b5e2d3348e872092edffba");
 const ISSUER_KEY = "0x" + "33".repeat(32);
 const ARTIFACTS = {
   wasm: path.resolve("public/circuits/assessorCredential.wasm"),
@@ -64,7 +65,6 @@ beforeAll(async () => {
   anvil = await startAnvil();
   const meurc = await deploy("MockEURC");
   const ownershipVerifier = await deploy("OwnershipCredentialVerifier");
-  const jobMarket = await deploy("JobMarket", [meurc, ownershipVerifier, 1n, 2n, SUPER_ADMIN.address]);
   const issuer = await getIssuerPublicKey(ISSUER_KEY);
   const assessorVerifier = await deploy("AssessorCredentialVerifier");
   registry = await deploy("AssessorRegistry", [
@@ -73,6 +73,7 @@ beforeAll(async () => {
     BigInt(issuer.ay),
     SUPER_ADMIN.address,
   ]);
+  const jobMarket = await deploy("JobMarket", [meurc, ownershipVerifier, registry, 1n, 2n, SUPER_ADMIN.address]);
 
   vi.stubEnv("CHAIN_ID", "31337");
   vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);
