@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   acceptWindowState,
   matchingProgress,
+  clientJobProgress,
+  escrowNote,
+  reclaimMissedState,
+  reportDecisionWindow,
   toJobAssessor,
   CLIENT_ASSESSMENT_REPORTS,
   CLIENT_CREDENTIALS,
@@ -151,5 +155,135 @@ describe("Client Job matching, contact and expiry", () => {
       email: "ivan@example.hr",
       phone: "+385 91 123 4567",
     });
+  });
+});
+
+describe("Client Assessment Report decision and missed report", () => {
+  it("lets the Client confirm or dispute only before reportSubmittedAt + 2 min", () => {
+    expect(reportDecisionWindow(1_000, 1_000)).toEqual({ open: true, secondsLeft: 120 });
+    expect(reportDecisionWindow(1_000, 1_119)).toEqual({ open: true, secondsLeft: 1 });
+    // The deadline second already counts as closed (openDispute reverts with AutoReleaseWindowClosed).
+    expect(reportDecisionWindow(1_000, 1_120)).toEqual({ open: false, secondsLeft: 0 });
+  });
+
+  it("offers reclaimMissed only from the reportDeadline on", () => {
+    expect(reclaimMissedState(2_000, 1_900)).toEqual({ reclaimable: false, secondsLeft: 100 });
+    expect(reclaimMissedState(2_000, 2_000)).toEqual({ reclaimable: true, secondsLeft: 0 });
+  });
+});
+
+describe("Client Job timeline, transactions and amounts from JobMarket events", () => {
+  const tx = (n: number) => `0x${String(n).repeat(64)}` as `0x${string}`;
+
+  it("shows the next steps while the Job waits for the Assessment Report", () => {
+    const progress = clientJobProgress("Dodijeljen", 100, [
+      { kind: "posted", txHash: tx(1) },
+      { kind: "accepted", txHash: tx(2) },
+    ]);
+    expect(progress.timeline.map((s) => [s.title, s.state])).toEqual([
+      ["Objavljeno", "done"],
+      ["Dodijeljeno", "current"],
+      ["Izvještaj predan", "upcoming"],
+      ["Isplata", "upcoming"],
+    ]);
+    expect(progress.timeline[3].description).toBe("90 mEURC procjenitelju · 10 mEURC naknada");
+    expect(progress.transactions).toEqual([
+      { method: "postJob", txHash: tx(1) },
+      { method: "acceptJob", txHash: tx(2) },
+    ]);
+    expect(progress.settlement).toBeUndefined();
+  });
+
+  it("splits a resolved dispute between the Assessor, the fee and the Client refund", () => {
+    const progress = clientJobProgress("Završen", 100, [
+      { kind: "posted", txHash: tx(1) },
+      { kind: "accepted", txHash: tx(2) },
+      { kind: "reportSubmitted", txHash: tx(3) },
+      { kind: "disputed", txHash: tx(4) },
+      { kind: "completed", txHash: tx(5), method: "resolveDispute", assessorPayout: 45, fee: 5, clientRefund: 50 },
+    ]);
+    expect(progress.timeline.map((s) => s.title)).toEqual([
+      "Objavljeno",
+      "Dodijeljeno",
+      "Izvještaj predan",
+      "Spor otvoren",
+      "Spor riješen",
+    ]);
+    expect(progress.timeline.every((s) => s.state === "done")).toBe(true);
+    expect(progress.timeline[4].description).toBe("45 mEURC procjenitelju · 5 mEURC naknada · 50 mEURC vraćeno vama");
+    expect(progress.transactions.map((t) => t.method)).toEqual([
+      "postJob",
+      "acceptJob",
+      "submitReport",
+      "openDispute",
+      "resolveDispute",
+    ]);
+    expect(progress.settlement).toEqual({ assessorPayout: 45, fee: 5, clientRefund: 50 });
+    expect(escrowNote({ status: "Završen", escrowMeurc: 100, settlement: progress.settlement })).toBe(
+      "45 mEURC isplaćeno · 50 mEURC vraćeno vama"
+    );
+  });
+
+  it("labels confirmJob and claimAutoRelease payouts", () => {
+    const confirmed = clientJobProgress("Završen", 100, [
+      { kind: "posted", txHash: tx(1) },
+      { kind: "completed", txHash: tx(2), method: "confirmJob", assessorPayout: 90, fee: 10, clientRefund: 0 },
+    ]);
+    expect(confirmed.timeline[1]).toEqual({
+      title: "Potvrđeno i isplaćeno",
+      description: "90 mEURC procjenitelju · 10 mEURC naknada",
+      state: "done",
+    });
+    expect(escrowNote({ status: "Završen", escrowMeurc: 100, settlement: confirmed.settlement })).toBe("90 mEURC isplaćeno");
+    const released = clientJobProgress("Završen", 100, [
+      { kind: "completed", txHash: tx(2), method: "claimAutoRelease", assessorPayout: 90, fee: 10, clientRefund: 0 },
+    ]);
+    expect(released.timeline[0].title).toBe("Automatska isplata");
+    expect(released.transactions).toEqual([{ method: "claimAutoRelease", txHash: tx(2) }]);
+  });
+
+  it("shows a reopened Job (reclaimMissed with reopen) searching from Wave 1 again", () => {
+    const progress = clientJobProgress("Otvoren", 100, [
+      { kind: "posted", txHash: tx(1) },
+      { kind: "accepted", txHash: tx(2) },
+      { kind: "reopened", txHash: tx(3) },
+    ]);
+    expect(progress.timeline.map((s) => [s.title, s.state])).toEqual([
+      ["Objavljeno", "done"],
+      ["Dodijeljeno", "done"],
+      ["Ponovno otvoreno", "current"],
+      ["Dodijeljeno", "upcoming"],
+      ["Izvještaj predan", "upcoming"],
+      ["Isplata", "upcoming"],
+    ]);
+    expect(progress.transactions.map((t) => t.method)).toEqual(["postJob", "acceptJob", "reclaimMissed"]);
+  });
+
+  it("refunds in full on cancelJob, expireJob and reclaimMissed without reopening", () => {
+    const missed = clientJobProgress("Otkazan", 100, [
+      { kind: "posted", txHash: tx(1) },
+      { kind: "accepted", txHash: tx(2) },
+      { kind: "cancelled", txHash: tx(3) },
+    ]);
+    expect(missed.timeline[2]).toEqual({
+      title: "Povrat",
+      description: "Izvještaj nije predan na vrijeme. 100 mEURC vraćeno vama.",
+      state: "done",
+    });
+    expect(missed.transactions[2].method).toBe("reclaimMissed");
+    expect(
+      clientJobProgress("Otkazan", 100, [
+        { kind: "posted", txHash: tx(1) },
+        { kind: "cancelled", txHash: tx(2) },
+      ]).transactions[1].method
+    ).toBe("cancelJob");
+    expect(
+      clientJobProgress("Istekao", 100, [
+        { kind: "posted", txHash: tx(1) },
+        { kind: "expired", txHash: tx(2) },
+      ]).transactions[1].method
+    ).toBe("expireJob");
+    expect(escrowNote({ status: "Otkazan", escrowMeurc: 100 })).toBe("100 mEURC vraćeno");
+    expect(escrowNote({ status: "U sporu", escrowMeurc: 100 })).toBe("100 mEURC u escrowu");
   });
 });

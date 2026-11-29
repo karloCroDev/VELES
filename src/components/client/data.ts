@@ -4,6 +4,7 @@
  * TODO(backend): replace these fixtures with Prisma/on-chain reads once the Job,
  * Credential and Assessment Report APIs exist. Shapes follow GLOSSARY.md naming.
  */
+import { AUTO_RELEASE_WINDOW_SECONDS } from "@/lib/job-market";
 import type { OwnershipCredentialData } from "@/lib/ownership-credential";
 
 export type JobStatus =
@@ -28,7 +29,17 @@ export interface TimelineStep {
 
 export interface JobTransaction {
   /** JobMarket contract function name. */
-  method: "postJob" | "acceptJob" | "submitReport" | "confirmReport" | "refundJob";
+  method:
+    | "postJob"
+    | "acceptJob"
+    | "submitReport"
+    | "confirmJob"
+    | "claimAutoRelease"
+    | "openDispute"
+    | "resolveDispute"
+    | "reclaimMissed"
+    | "cancelJob"
+    | "expireJob";
   txHash: `0x${string}`;
 }
 
@@ -45,9 +56,23 @@ export interface AssessmentReportFile {
   fileName: string;
   meta: string;
   txHash: `0x${string}`;
-  /** Hours left for the Client to confirm or open a dispute (72 h window). */
+  /** Hours left for the Client to confirm or open a dispute (72 h window). Demo fixtures only. */
   hoursToDecide?: number;
+  /** On-chain `reportSubmittedAt` (unix seconds); the decision window runs from here. */
+  submittedAt?: number;
 }
+
+/** `JobCompleted` amounts in mEURC. */
+export interface JobSettlement {
+  assessorPayout: number;
+  fee: number;
+  clientRefund: number;
+}
+
+/** A `JobMarket` event for the Job, in chain order. `completed` carries the function that emitted it. */
+export type ClientJobEvent =
+  | { kind: "posted" | "accepted" | "reportSubmitted" | "disputed" | "reopened" | "cancelled" | "expired"; txHash: `0x${string}` }
+  | ({ kind: "completed"; txHash: `0x${string}`; method: "confirmJob" | "claimAutoRelease" | "resolveDispute" } & JobSettlement);
 
 export interface ClientJob {
   id: string;
@@ -73,6 +98,10 @@ export interface ClientJob {
   wave?: number;
   /** `JobMarket` accept deadline (unix seconds); `expireJob` is allowed from then on. */
   acceptDeadline?: number;
+  /** `JobMarket` report deadline (unix seconds) of an Assigned Job; `reclaimMissed` is allowed from then on. */
+  reportDeadline?: number;
+  /** Final split once the Job is Completed. */
+  settlement?: JobSettlement;
   timeline: TimelineStep[];
   transactions: JobTransaction[];
 }
@@ -293,7 +322,7 @@ export const CLIENT_JOBS: ClientJob[] = [
       { method: "postJob", txHash: "0x0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d" },
       { method: "acceptJob", txHash: "0x1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e" },
       { method: "submitReport", txHash: "0xe1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e" },
-      { method: "confirmReport", txHash: "0x2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f" },
+      { method: "confirmJob", txHash: "0x2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f" },
     ],
   },
   {
@@ -321,7 +350,7 @@ export const CLIENT_JOBS: ClientJob[] = [
     ],
     transactions: [
       { method: "postJob", txHash: "0x5f60718293a4b5c6d7e8f90a1b2c3d4e5f607182" },
-      { method: "refundJob", txHash: "0x60718293a4b5c6d7e8f90a1b2c3d4e5f60718293" },
+      { method: "expireJob", txHash: "0x60718293a4b5c6d7e8f90a1b2c3d4e5f60718293" },
     ],
   },
 ];
@@ -431,6 +460,120 @@ export function matchingProgress(wave: number): { current: 1 | 2 | 3; note: stri
 /** `JobMarket.expireJob` reverts with `AcceptWindowOpen` while `now < acceptDeadline` (unix seconds). */
 export function acceptWindowState(acceptDeadline: number, nowSeconds: number) {
   return { expirable: nowSeconds >= acceptDeadline, secondsLeft: Math.max(0, acceptDeadline - nowSeconds) };
+}
+
+/** `confirmJob`/`openDispute` window: open while `now < reportSubmittedAt + AUTO_RELEASE_WINDOW`, then auto-release. */
+export function reportDecisionWindow(reportSubmittedAt: number, nowSeconds: number) {
+  const { expirable, secondsLeft } = acceptWindowState(reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS, nowSeconds);
+  return { open: !expirable, secondsLeft };
+}
+
+/** `JobMarket.reclaimMissed` reverts with `ReportWindowOpen` while `now < reportDeadline`. */
+export function reclaimMissedState(reportDeadline: number, nowSeconds: number) {
+  const { expirable, secondsLeft } = acceptWindowState(reportDeadline, nowSeconds);
+  return { reclaimable: expirable, secondsLeft };
+}
+
+function settlementLine({ assessorPayout, fee, clientRefund }: JobSettlement): string {
+  const line = `${formatMeurc(assessorPayout)} procjenitelju · ${formatMeurc(fee)} naknada`;
+  return clientRefund > 0 ? `${line} · ${formatMeurc(clientRefund)} vraćeno vama` : line;
+}
+
+const COMPLETED_TITLE = {
+  confirmJob: "Potvrđeno i isplaćeno",
+  claimAutoRelease: "Automatska isplata",
+  resolveDispute: "Spor riješen",
+} as const;
+
+const TERMINAL: readonly JobStatus[] = ["Završen", "Otkazan", "Istekao"];
+
+/** "Tijek posla" steps, "Transakcije" rows and the final split of a Job, from its `JobMarket` events. */
+export function clientJobProgress(
+  status: JobStatus,
+  escrowMeurc: number,
+  events: ClientJobEvent[]
+): { timeline: TimelineStep[]; transactions: JobTransaction[]; settlement?: JobSettlement } {
+  const escrow = formatMeurc(escrowMeurc);
+  const timeline: TimelineStep[] = [];
+  const transactions: JobTransaction[] = [];
+  let settlement: JobSettlement | undefined;
+  let assigned = false;
+  const step = (title: string, description: string, method: JobTransaction["method"], txHash: `0x${string}`) => {
+    timeline.push({ title, description, state: "done" });
+    transactions.push({ method, txHash });
+  };
+
+  for (const event of events) {
+    switch (event.kind) {
+      case "posted":
+        step("Objavljeno", `${escrow} zaključano u escrowu`, "postJob", event.txHash);
+        break;
+      case "accepted":
+        assigned = true;
+        step("Dodijeljeno", "Procjenitelj je prihvatio posao", "acceptJob", event.txHash);
+        break;
+      case "reportSubmitted":
+        step("Izvještaj predan", "Šifrirani PDF je na IPFS-u", "submitReport", event.txHash);
+        break;
+      case "disputed":
+        step("Spor otvoren", "Super admin pregledava izvještaj", "openDispute", event.txHash);
+        break;
+      case "reopened":
+        assigned = false;
+        step(
+          "Ponovno otvoreno",
+          "Procjenitelj nije predao izvještaj na vrijeme. Traženje kreće od vala 1.",
+          "reclaimMissed",
+          event.txHash
+        );
+        break;
+      case "cancelled":
+        // `reclaimMissed(jobId, false)` also emits JobCancelled, after an acceptJob.
+        if (assigned) step("Povrat", `Izvještaj nije predan na vrijeme. ${escrow} vraćeno vama.`, "reclaimMissed", event.txHash);
+        else step("Otkazano", `${escrow} vraćeno vama`, "cancelJob", event.txHash);
+        break;
+      case "expired":
+        step("Isteklo", `Nitko nije prihvatio. ${escrow} vraćeno vama.`, "expireJob", event.txHash);
+        break;
+      case "completed": {
+        const { assessorPayout, fee, clientRefund } = event;
+        settlement = { assessorPayout, fee, clientRefund };
+        step(COMPLETED_TITLE[event.method], settlementLine(settlement), event.method, event.txHash);
+        break;
+      }
+    }
+  }
+
+  if (!TERMINAL.includes(status)) {
+    if (timeline.length) timeline[timeline.length - 1].state = "current";
+    const { assessor, fee } = splitEscrow(escrowMeurc);
+    const payout = { title: "Isplata", description: settlementLine({ assessorPayout: assessor, fee, clientRefund: 0 }) };
+    const upcoming =
+      status === "Otvoren"
+        ? [
+            { title: "Dodijeljeno", description: "Prvi procjenitelj koji prihvati dobiva posao" },
+            { title: "Izvještaj predan", description: "Procjenitelj predaje šifrirani PDF" },
+            payout,
+          ]
+        : status === "Dodijeljen"
+          ? [{ title: "Izvještaj predan", description: "Procjenitelj predaje šifrirani PDF" }, payout]
+          : status === "Izvještaj predan"
+            ? [payout]
+            : [{ title: "Odluka super admina", description: "Escrow se dijeli između procjenitelja i vas" }];
+    timeline.push(...upcoming.map((s) => ({ ...s, state: "upcoming" as const })));
+  }
+  return { timeline, transactions, settlement };
+}
+
+/** Header line next to the Job status: what happened to the escrow. */
+export function escrowNote(job: Pick<ClientJob, "status" | "escrowMeurc" | "settlement">): string {
+  if (job.settlement) {
+    const { assessorPayout, clientRefund } = job.settlement;
+    const paid = `${formatMeurc(assessorPayout)} isplaćeno`;
+    return clientRefund > 0 ? `${paid} · ${formatMeurc(clientRefund)} vraćeno vama` : paid;
+  }
+  if (job.status === "Otkazan" || job.status === "Istekao") return `${formatMeurc(job.escrowMeurc)} vraćeno`;
+  return `${formatMeurc(job.escrowMeurc)} u escrowu`;
 }
 
 /** Procjenitelj card data from `getAssignedAssessorContactAction`. */
