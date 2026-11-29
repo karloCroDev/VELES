@@ -7,9 +7,9 @@ import {
   requireAuthSession,
 } from "@/server/siwe-session";
 
-export async function GET(request?: Request): Promise<NextResponse> {
+export async function GET(request: Request): Promise<NextResponse> {
   let token: string | null | undefined = parseCookieHeader(
-    request?.headers.get("cookie"),
+    request.headers.get("cookie"),
     SESSION_COOKIE_NAME
   );
 
