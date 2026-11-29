@@ -6,7 +6,7 @@ import { prisma } from "@/server/db";
 import { buildSiweMessageParams, createSiweNonceRecord, verifySiweAndCreateSession } from "@/server/siwe-session";
 import { issueOwnershipCredential, listClientOwnershipCredentials } from "@/server/registry";
 import { approveAssessorApplication, getOwnAssessorApplication, submitAssessorApplication } from "@/server/assessors";
-import { recordDisputeReason, recordPostedJob, recordSubmittedReport, syncJobStatus } from "@/server/jobs";
+import { findClientJob, recordDisputeReason, recordPostedJob, recordSubmittedReport, syncJobStatus } from "@/server/jobs";
 import { computeDisputeSplit } from "@/components/admin/logic";
 import { JobAccessDeniedError, getJobSecrets, getReportSecrets, listDisputes } from "@/server/job-access";
 import { getIssuerPublicKey } from "@/server/issuer-eddsa";
@@ -14,7 +14,7 @@ import { getRegistryPublicKey } from "@/server/registry-eddsa";
 import { assessorRegistryAbi } from "@/lib/assessor-registry";
 import { assessorCommitment, generateAssessorSecret, proveAssessorCredential } from "@/lib/assessor-credential";
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
-import { jobMarketAbi } from "@/lib/job-market";
+import { REPORT_WINDOW_SECONDS, jobMarketAbi } from "@/lib/job-market";
 import { mockEurcAbi } from "@/lib/meurc";
 import { foundryArtifact, offsetJobIds, startAnvil } from "./helpers/anvil";
 
@@ -312,5 +312,44 @@ describe("Assessment Report and dispute access", () => {
     await expect(getReportSecrets(tokens.admin, jobId)).rejects.toBeInstanceOf(JobAccessDeniedError);
     expect(await getReportSecrets(tokens.client, jobId)).toMatchObject({ reportKey: REPORT_KEY, status: "COMPLETED" });
     expect((await listDisputes(tokens.admin)).map((d) => d.onChainJobId)).not.toContain(jobId);
+  });
+});
+
+describe("Client Job page after acceptJob", () => {
+  it("shows the Assessment Report, the dispute, its split and every JobMarket transaction", async () => {
+    const jobId = await postAssignedJob();
+    const submitted = await submitReport(jobId);
+    await recordSubmittedReport(tokens.assessor, jobId, submitted.transactionHash, REPORT_KEY);
+    const { timestamp } = await anvil.publicClient.getBlock({ blockHash: submitted.blockHash });
+    expect(await findClientJob(tokens.client, String(jobId))).toMatchObject({
+      status: "Izvještaj predan",
+      report: { txHash: submitted.transactionHash, submittedAt: Number(timestamp) },
+    });
+
+    await send(CLIENT, jobMarket, jobMarketAbi, "openDispute", [BigInt(jobId)]);
+    await send(SUPER_ADMIN, jobMarket, jobMarketAbi, "resolveDispute", [BigInt(jobId), 5_000]);
+    const job = await findClientJob(tokens.client, String(jobId));
+    expect(job).toMatchObject({ status: "Završen", settlement: { assessorPayout: 45, fee: 5, clientRefund: 50 } });
+    expect(job!.transactions.map((t) => t.method)).toEqual([
+      "postJob",
+      "acceptJob",
+      "submitReport",
+      "openDispute",
+      "resolveDispute",
+    ]);
+  });
+
+  it("offers reclaimMissed from the reportDeadline and shows the full refund", async () => {
+    const jobId = await postAssignedJob();
+    const assigned = await findClientJob(tokens.client, String(jobId));
+    const { timestamp } = await anvil.publicClient.getBlock();
+    expect(assigned).toMatchObject({ status: "Dodijeljen" });
+    expect(assigned!.reportDeadline).toBeGreaterThan(Number(timestamp));
+
+    await anvil.publicClient.request({ method: "evm_increaseTime", params: [REPORT_WINDOW_SECONDS + 1] } as never);
+    await send(CLIENT, jobMarket, jobMarketAbi, "reclaimMissed", [BigInt(jobId), false]);
+    const job = await findClientJob(tokens.client, String(jobId));
+    expect(job).toMatchObject({ status: "Otkazan" });
+    expect(job!.transactions.map((t) => t.method)).toEqual(["postJob", "acceptJob", "reclaimMissed"]);
   });
 });

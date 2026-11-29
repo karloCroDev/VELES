@@ -1,7 +1,13 @@
-import { formatUnits, getAddress, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
+import { decodeFunctionData, formatUnits, getAddress, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
 import { z } from "zod";
 import type { Job } from "@prisma/client";
-import { formatMeurc, type ClientJob, type JobStatus as ClientJobStatus } from "@/components/client/data";
+import {
+  clientJobProgress,
+  formatMeurc,
+  type ClientJob,
+  type ClientJobEvent,
+  type JobStatus as ClientJobStatus,
+} from "@/components/client/data";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
@@ -198,15 +204,58 @@ const CLIENT_JOB_STATUS: Record<JobStatus, ClientJobStatus> = {
   DISPUTED: "U sporu",
 };
 
-function toClientJob(job: Job): ClientJob {
+const toMeurc = (units: bigint) => Number(formatUnits(units, MEURC_DECIMALS));
+
+const EVENT_KINDS = {
+  JobPosted: "posted",
+  JobAccepted: "accepted",
+  ReportSubmitted: "reportSubmitted",
+  DisputeOpened: "disputed",
+  JobReopened: "reopened",
+  JobCancelled: "cancelled",
+  JobExpired: "expired",
+} as const;
+const COMPLETING = ["confirmJob", "claimAutoRelease", "resolveDispute"] as const;
+
+/** The Job's `JobMarket` events in chain order; `JobCompleted` is labelled by the function its transaction called. */
+async function readClientJobEvents(onChainJobId: number): Promise<ClientJobEvent[]> {
+  const client = getPublicClient();
+  // shortcut: scans every JobMarket log from block 0 per page view; index events (or bound fromBlock) on a public chain.
+  const logs = await client.getContractEvents({ address: getJobMarketAddress(), abi: jobMarketAbi, fromBlock: 0n });
+  const events: ClientJobEvent[] = [];
+  for (const log of logs) {
+    const args = log.args as { jobId?: bigint; assessorPayout?: bigint; fee?: bigint; clientRefund?: bigint };
+    if (args.jobId !== BigInt(onChainJobId)) continue;
+    if (log.eventName === "JobCompleted") {
+      const { input } = await client.getTransaction({ hash: log.transactionHash });
+      const { functionName } = decodeFunctionData({ abi: jobMarketAbi, data: input });
+      const method = COMPLETING.find((name) => name === functionName);
+      if (!method) throw new Error(`JobCompleted emitted by unexpected ${functionName}`);
+      events.push({
+        kind: "completed",
+        txHash: log.transactionHash,
+        method,
+        assessorPayout: toMeurc(args.assessorPayout!),
+        fee: toMeurc(args.fee!),
+        clientRefund: toMeurc(args.clientRefund!),
+      });
+    } else if (log.eventName in EVENT_KINDS) {
+      events.push({ kind: EVENT_KINDS[log.eventName as keyof typeof EVENT_KINDS], txHash: log.transactionHash });
+    }
+  }
+  return events;
+}
+
+function toClientJob(job: Job, events?: ClientJobEvent[]): ClientJob {
   const category = ASSET_CATEGORIES[job.category];
-  const escrowMeurc = Number(formatUnits(BigInt(job.price), MEURC_DECIMALS));
+  const escrowMeurc = toMeurc(BigInt(job.price));
+  const status = CLIENT_JOB_STATUS[job.status as JobStatus];
   return {
     id: String(job.onChainJobId),
     categoryLabel: category.label,
     icon: category.icon,
     city: job.location,
-    status: CLIENT_JOB_STATUS[job.status as JobStatus],
+    status,
     publicSummary: job.publicSummary,
     detailedDescription: "Detaljan opis i slike šifrirani su na IPFS-u i vidljivi samo dodijeljenom procjenitelju.",
     cardSummary: job.publicSummary,
@@ -216,10 +265,7 @@ function toClientJob(job: Job): ClientJob {
     postedAt: formatHrDate(job.createdAt),
     location: job.location,
     photoCount: 0,
-    timeline: [
-      { title: "Objavljeno", description: `${formatMeurc(escrowMeurc)} zaključano u escrowu`, state: "done" },
-    ],
-    transactions: [{ method: "postJob", txHash: job.txHash as `0x${string}` }],
+    ...clientJobProgress(status, escrowMeurc, events ?? [{ kind: "posted", txHash: job.txHash as `0x${string}` }]),
   };
 }
 
@@ -227,7 +273,7 @@ function toClientJob(job: Job): ClientJob {
 export async function listClientJobs(token: string | null | undefined): Promise<ClientJob[]> {
   const { address } = await requireAuthSession(token);
   const jobs = await prisma.job.findMany({ where: { clientAddress: address }, orderBy: { createdAt: "desc" } });
-  return jobs.map(toClientJob);
+  return jobs.map((job) => toClientJob(job));
 }
 
 /** One of the session Client's Jobs by on-chain jobId, or `null` (unknown id or another Client's Job). */
@@ -243,11 +289,32 @@ export async function findClientJob(token: string | null | undefined, jobId: str
   });
   const onChain = await readAndSyncJob(onChainJobId);
   const job = await prisma.job.findUniqueOrThrow({ where: { onChainJobId } });
+  // An RPC log-range failure must not hide the Job; it falls back to the postJob step.
+  const events = await readClientJobEvents(onChainJobId).catch((err) => {
+    console.error(`Reading JobMarket events for Job ${onChainJobId} failed`, err);
+    return undefined;
+  });
+  const submittedAt = Number(onChain.reportSubmittedAt);
+  const reportTx = events?.find((event) => event.kind === "reportSubmitted")?.txHash;
   const wave =
     matching?.wave ??
     (await prisma.jobWave.findFirst({ where: { onChainJobId }, orderBy: { wave: "desc" } }))?.wave ??
     0;
-  return { ...toClientJob(job), wave, acceptDeadline: Number(onChain.acceptDeadline) };
+  return {
+    ...toClientJob(job, events),
+    wave,
+    acceptDeadline: Number(onChain.acceptDeadline),
+    reportDeadline: onChain.status === "ASSIGNED" ? Number(onChain.reportDeadline) : undefined,
+    report:
+      submittedAt > 0 && reportTx
+        ? {
+            fileName: `Izvjestaj_procjene_${jobId}.pdf`,
+            meta: `Predano ${formatHrDate(new Date(submittedAt * 1000))}`,
+            txHash: reportTx,
+            submittedAt,
+          }
+        : undefined,
+  };
 }
 
 /** Jobs the session Assessor accepted that still await or hold an Assessment Report, newest first. */
