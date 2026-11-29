@@ -1,7 +1,7 @@
 import { getAddress, isAddress, toHex } from "viem";
 import { z } from "zod";
 import { jobMarketAbi } from "@/lib/job-market";
-import { ASSET_CATEGORIES } from "@/components/domain";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { SNARK_SCALAR_FIELD, type OwnershipCredentialData, type RegistryPublicKey } from "@/lib/ownership-credential";
 import { getJobMarketAddress, getPublicClient, hasSuperAdminRole } from "@/server/chain";
 import { prisma } from "@/server/db";

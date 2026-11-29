@@ -1,7 +1,7 @@
 import type { Assessor, AssessorApplication } from "@prisma/client";
 import { isAddressEqual, isHash, parseEventLogs } from "viem";
 import { z } from "zod";
-import { ASSET_CATEGORIES } from "@/components/domain";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { encodeAssessorName, hashLicence, type IssuedAssessorCredential } from "@/lib/assessor-credential";
 import { assessorRegistryAbi } from "@/lib/assessor-registry";
 import { SNARK_SCALAR_FIELD } from "@/lib/ownership-credential";

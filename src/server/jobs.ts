@@ -1,11 +1,11 @@
 import { formatUnits, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
 import { z } from "zod";
 import type { Job } from "@prisma/client";
-import { formatHrDate } from "@/components/admin/logic";
 import { formatMeurc, type ClientJob, type JobStatus as ClientJobStatus } from "@/components/client/data";
-import { ASSET_CATEGORIES } from "@/components/domain";
+import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
+import { formatHrDate } from "@/lib/utils";
 import { geocode } from "@/server/adapters/nominatim";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";

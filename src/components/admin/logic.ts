@@ -252,9 +252,7 @@ export function parseHrDate(input: string): Date | null {
   return date;
 }
 
-export function formatHrDate(date: Date): string {
-  return `${date.getUTCDate()}. ${date.getUTCMonth() + 1}. ${date.getUTCFullYear()}.`;
-}
+export { formatHrDate } from "@/lib/utils";
 
 /** Validates a Credential expiry: a real date strictly after `today`. */
 export function validateExpiryDate(input: string, today: Date = new Date()): ParseResult<Date> {
