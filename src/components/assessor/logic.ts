@@ -21,10 +21,10 @@ export function splitPayout(grossMeurc: number) {
   return { gross: grossMeurc, fee, net: grossMeurc - fee };
 }
 
-/** On-chain split of an escrowed price (mEURC base units): fee = price × 10% floored, as `JobMarket._complete`. */
-export function escrowPayout(price: string) {
+/** On-chain split of an escrowed price (mEURC base units): fee = price × feeBps / 10 000 floored, as `JobMarket._complete`. */
+export function escrowPayout(price: string, feeBps: number) {
   const gross = BigInt(price);
-  const fee = (gross * BigInt(PLATFORM_FEE_PERCENT)) / 100n;
+  const fee = (gross * BigInt(feeBps)) / 10_000n;
   const toMeurc = (units: bigint) => Number(formatUnits(units, MEURC_DECIMALS));
   return { gross: toMeurc(gross), fee: toMeurc(fee), net: toMeurc(gross - fee) };
 }

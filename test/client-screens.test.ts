@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  acceptWindowState,
+  deadlineState,
   matchingProgress,
   clientJobProgress,
   escrowNote,
@@ -61,8 +61,10 @@ describe("Client Job fixtures and filtering", () => {
 
 describe("escrow helpers", () => {
   it("splits 10 % platform fee", () => {
-    expect(splitEscrow(100)).toEqual({ assessor: 90, fee: 10 });
-    expect(splitEscrow(80)).toEqual({ assessor: 72, fee: 8 });
+    expect(splitEscrow(100, 1000)).toEqual({ assessor: 90, fee: 10 });
+    expect(splitEscrow(80, 1000)).toEqual({ assessor: 72, fee: 8 });
+    // The on-chain `feeBps` decides the split, not the 10 % default.
+    expect(splitEscrow(100, 500)).toEqual({ assessor: 95, fee: 5 });
   });
 
   it("formats mEURC the Croatian way", () => {
@@ -135,9 +137,9 @@ describe("Client Job matching, contact and expiry", () => {
   });
 
   it("allows expireJob only from the acceptDeadline on", () => {
-    expect(acceptWindowState(1_000, 940)).toEqual({ expirable: false, secondsLeft: 60 });
-    expect(acceptWindowState(1_000, 1_000)).toEqual({ expirable: true, secondsLeft: 0 });
-    expect(acceptWindowState(1_000, 1_200)).toEqual({ expirable: true, secondsLeft: 0 });
+    expect(deadlineState(1_000, 940)).toEqual({ passed: false, secondsLeft: 60 });
+    expect(deadlineState(1_000, 1_000)).toEqual({ passed: true, secondsLeft: 0 });
+    expect(deadlineState(1_000, 1_200)).toEqual({ passed: true, secondsLeft: 0 });
   });
 
   it("maps the assigned Assessor contact to the Procjenitelj card", () => {
@@ -176,7 +178,7 @@ describe("Client Job timeline, transactions and amounts from JobMarket events", 
   const tx = (n: number) => `0x${String(n).repeat(64)}` as `0x${string}`;
 
   it("shows the next steps while the Job waits for the Assessment Report", () => {
-    const progress = clientJobProgress("Dodijeljen", 100, [
+    const progress = clientJobProgress("ASSIGNED", 100, 1000, [
       { kind: "posted", txHash: tx(1) },
       { kind: "accepted", txHash: tx(2) },
     ]);
@@ -194,8 +196,17 @@ describe("Client Job timeline, transactions and amounts from JobMarket events", 
     expect(progress.settlement).toBeUndefined();
   });
 
+  it("previews the payout with the on-chain feeBps", () => {
+    const progress = clientJobProgress("REPORT_SUBMITTED", 100, 500, [{ kind: "posted", txHash: tx(1) }]);
+    expect(progress.timeline.at(-1)).toEqual({
+      title: "Isplata",
+      description: "95 mEURC procjenitelju · 5 mEURC naknada",
+      state: "upcoming",
+    });
+  });
+
   it("splits a resolved dispute between the Assessor, the fee and the Client refund", () => {
-    const progress = clientJobProgress("Završen", 100, [
+    const progress = clientJobProgress("COMPLETED", 100, 1000, [
       { kind: "posted", txHash: tx(1) },
       { kind: "accepted", txHash: tx(2) },
       { kind: "reportSubmitted", txHash: tx(3) },
@@ -225,7 +236,7 @@ describe("Client Job timeline, transactions and amounts from JobMarket events", 
   });
 
   it("labels confirmJob and claimAutoRelease payouts", () => {
-    const confirmed = clientJobProgress("Završen", 100, [
+    const confirmed = clientJobProgress("COMPLETED", 100, 1000, [
       { kind: "posted", txHash: tx(1) },
       { kind: "completed", txHash: tx(2), method: "confirmJob", assessorPayout: 90, fee: 10, clientRefund: 0 },
     ]);
@@ -235,7 +246,7 @@ describe("Client Job timeline, transactions and amounts from JobMarket events", 
       state: "done",
     });
     expect(escrowNote({ status: "Završen", escrowMeurc: 100, settlement: confirmed.settlement })).toBe("90 mEURC isplaćeno");
-    const released = clientJobProgress("Završen", 100, [
+    const released = clientJobProgress("COMPLETED", 100, 1000, [
       { kind: "completed", txHash: tx(2), method: "claimAutoRelease", assessorPayout: 90, fee: 10, clientRefund: 0 },
     ]);
     expect(released.timeline[0].title).toBe("Automatska isplata");
@@ -243,7 +254,7 @@ describe("Client Job timeline, transactions and amounts from JobMarket events", 
   });
 
   it("shows a reopened Job (reclaimMissed with reopen) searching from Wave 1 again", () => {
-    const progress = clientJobProgress("Otvoren", 100, [
+    const progress = clientJobProgress("OPEN", 100, 1000, [
       { kind: "posted", txHash: tx(1) },
       { kind: "accepted", txHash: tx(2) },
       { kind: "reopened", txHash: tx(3) },
@@ -260,7 +271,7 @@ describe("Client Job timeline, transactions and amounts from JobMarket events", 
   });
 
   it("refunds in full on cancelJob, expireJob and reclaimMissed without reopening", () => {
-    const missed = clientJobProgress("Otkazan", 100, [
+    const missed = clientJobProgress("CANCELLED", 100, 1000, [
       { kind: "posted", txHash: tx(1) },
       { kind: "accepted", txHash: tx(2) },
       { kind: "cancelled", txHash: tx(3) },
@@ -272,13 +283,13 @@ describe("Client Job timeline, transactions and amounts from JobMarket events", 
     });
     expect(missed.transactions[2].method).toBe("reclaimMissed");
     expect(
-      clientJobProgress("Otkazan", 100, [
+      clientJobProgress("CANCELLED", 100, 1000, [
         { kind: "posted", txHash: tx(1) },
         { kind: "cancelled", txHash: tx(2) },
       ]).transactions[1].method
     ).toBe("cancelJob");
     expect(
-      clientJobProgress("Istekao", 100, [
+      clientJobProgress("EXPIRED", 100, 1000, [
         { kind: "posted", txHash: tx(1) },
         { kind: "expired", txHash: tx(2) },
       ]).transactions[1].method

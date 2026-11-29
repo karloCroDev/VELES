@@ -7,104 +7,12 @@
 import { AUTO_RELEASE_WINDOW_SECONDS } from "@/lib/job-market";
 import type { OwnershipCredentialData } from "@/lib/ownership-credential";
 
-export type JobStatus =
-  | "Otvoren"
-  | "Dodijeljen"
-  | "Izvještaj predan"
-  | "Završen"
-  | "U sporu"
-  | "Otkazan"
-  | "Istekao";
+import { formatMeurc, type ClientJob, type JobAssessor, type JobStatus } from "@/lib/client-job";
+
+export * from "@/lib/client-job";
 
 /** Client-side Job grouping used by the "Moji poslovi" tabs and group titles. */
 export type ClientJobGroup = "action" | "active" | "finished";
-
-export type StepState = "done" | "current" | "upcoming";
-
-export interface TimelineStep {
-  title: string;
-  description: string;
-  state: StepState;
-}
-
-export interface JobTransaction {
-  /** JobMarket contract function name. */
-  method:
-    | "postJob"
-    | "acceptJob"
-    | "submitReport"
-    | "confirmJob"
-    | "claimAutoRelease"
-    | "openDispute"
-    | "resolveDispute"
-    | "reclaimMissed"
-    | "cancelJob"
-    | "expireJob";
-  txHash: `0x${string}`;
-}
-
-export interface JobAssessor {
-  name: string;
-  initials: string;
-  qualification: string;
-  email: string;
-  phone: string;
-  reputation?: string;
-}
-
-export interface AssessmentReportFile {
-  fileName: string;
-  meta: string;
-  txHash: `0x${string}`;
-  /** Hours left for the Client to confirm or open a dispute (72 h window). Demo fixtures only. */
-  hoursToDecide?: number;
-  /** On-chain `reportSubmittedAt` (unix seconds); the decision window runs from here. */
-  submittedAt?: number;
-}
-
-/** `JobCompleted` amounts in mEURC. */
-export interface JobSettlement {
-  assessorPayout: number;
-  fee: number;
-  clientRefund: number;
-}
-
-/** A `JobMarket` event for the Job, in chain order. `completed` carries the function that emitted it. */
-export type ClientJobEvent =
-  | { kind: "posted" | "accepted" | "reportSubmitted" | "disputed" | "reopened" | "cancelled" | "expired"; txHash: `0x${string}` }
-  | ({ kind: "completed"; txHash: `0x${string}`; method: "confirmJob" | "claimAutoRelease" | "resolveDispute" } & JobSettlement);
-
-export interface ClientJob {
-  id: string;
-  categoryLabel: string;
-  icon: string;
-  city: string;
-  status: JobStatus;
-  /** Public damage summary shown to every Assessor. */
-  publicSummary: string;
-  /** Private description, visible to the assigned Assessor only. */
-  detailedDescription: string;
-  /** Short summary used by the Job Card. */
-  cardSummary: string;
-  cardMeta: string;
-  cardAction: string;
-  escrowMeurc: number;
-  postedAt: string;
-  location: string;
-  photoCount: number;
-  assessor?: JobAssessor;
-  report?: AssessmentReportFile;
-  /** Latest published Matcher wave (0 = none yet). */
-  wave?: number;
-  /** `JobMarket` accept deadline (unix seconds); `expireJob` is allowed from then on. */
-  acceptDeadline?: number;
-  /** `JobMarket` report deadline (unix seconds) of an Assigned Job; `reclaimMissed` is allowed from then on. */
-  reportDeadline?: number;
-  /** Final split once the Job is Completed. */
-  settlement?: JobSettlement;
-  timeline: TimelineStep[];
-  transactions: JobTransaction[];
-}
 
 export type CredentialStatus = "Valjan" | "Ističe uskoro" | "Istekao";
 
@@ -420,19 +328,6 @@ export const CLIENT_JOB_STATS = {
 
 /* ------------------------------------------------------------------ Escrow split */
 
-/** Platform fee taken from every Job escrow on payout (10 %). */
-export const PLATFORM_FEE_BPS = 1_000;
-
-/** Split a Job's escrowed mEURC into the Assessor payout and the platform fee. */
-export function splitEscrow(escrowMeurc: number): { assessor: number; fee: number } {
-  const fee = Math.round((escrowMeurc * PLATFORM_FEE_BPS) / 10_000 * 1e6) / 1e6;
-  return { assessor: Math.round((escrowMeurc - fee) * 1e6) / 1e6, fee };
-}
-
-/** Croatian number formatting for mEURC amounts ("1.240 mEURC"). */
-export function formatMeurc(amount: number): string {
-  return `${new Intl.NumberFormat("hr-HR", { maximumFractionDigits: 2 }).format(amount)} mEURC`;
-}
 
 export function shortHash(hash: string): string {
   return hash.length > 12 ? `${hash.slice(0, 6)}…${hash.slice(-4)}` : hash;
@@ -458,111 +353,20 @@ export function matchingProgress(wave: number): { current: 1 | 2 | 3; note: stri
 }
 
 /** `JobMarket.expireJob` reverts with `AcceptWindowOpen` while `now < acceptDeadline` (unix seconds). */
-export function acceptWindowState(acceptDeadline: number, nowSeconds: number) {
-  return { expirable: nowSeconds >= acceptDeadline, secondsLeft: Math.max(0, acceptDeadline - nowSeconds) };
+export function deadlineState(deadline: number, nowSeconds: number) {
+  return { passed: nowSeconds >= deadline, secondsLeft: Math.max(0, deadline - nowSeconds) };
 }
 
 /** `confirmJob`/`openDispute` window: open while `now < reportSubmittedAt + AUTO_RELEASE_WINDOW`, then auto-release. */
 export function reportDecisionWindow(reportSubmittedAt: number, nowSeconds: number) {
-  const { expirable, secondsLeft } = acceptWindowState(reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS, nowSeconds);
-  return { open: !expirable, secondsLeft };
+  const { passed, secondsLeft } = deadlineState(reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS, nowSeconds);
+  return { open: !passed, secondsLeft };
 }
 
 /** `JobMarket.reclaimMissed` reverts with `ReportWindowOpen` while `now < reportDeadline`. */
 export function reclaimMissedState(reportDeadline: number, nowSeconds: number) {
-  const { expirable, secondsLeft } = acceptWindowState(reportDeadline, nowSeconds);
-  return { reclaimable: expirable, secondsLeft };
-}
-
-function settlementLine({ assessorPayout, fee, clientRefund }: JobSettlement): string {
-  const line = `${formatMeurc(assessorPayout)} procjenitelju · ${formatMeurc(fee)} naknada`;
-  return clientRefund > 0 ? `${line} · ${formatMeurc(clientRefund)} vraćeno vama` : line;
-}
-
-const COMPLETED_TITLE = {
-  confirmJob: "Potvrđeno i isplaćeno",
-  claimAutoRelease: "Automatska isplata",
-  resolveDispute: "Spor riješen",
-} as const;
-
-const TERMINAL: readonly JobStatus[] = ["Završen", "Otkazan", "Istekao"];
-
-/** "Tijek posla" steps, "Transakcije" rows and the final split of a Job, from its `JobMarket` events. */
-export function clientJobProgress(
-  status: JobStatus,
-  escrowMeurc: number,
-  events: ClientJobEvent[]
-): { timeline: TimelineStep[]; transactions: JobTransaction[]; settlement?: JobSettlement } {
-  const escrow = formatMeurc(escrowMeurc);
-  const timeline: TimelineStep[] = [];
-  const transactions: JobTransaction[] = [];
-  let settlement: JobSettlement | undefined;
-  let assigned = false;
-  const step = (title: string, description: string, method: JobTransaction["method"], txHash: `0x${string}`) => {
-    timeline.push({ title, description, state: "done" });
-    transactions.push({ method, txHash });
-  };
-
-  for (const event of events) {
-    switch (event.kind) {
-      case "posted":
-        step("Objavljeno", `${escrow} zaključano u escrowu`, "postJob", event.txHash);
-        break;
-      case "accepted":
-        assigned = true;
-        step("Dodijeljeno", "Procjenitelj je prihvatio posao", "acceptJob", event.txHash);
-        break;
-      case "reportSubmitted":
-        step("Izvještaj predan", "Šifrirani PDF je na IPFS-u", "submitReport", event.txHash);
-        break;
-      case "disputed":
-        step("Spor otvoren", "Super admin pregledava izvještaj", "openDispute", event.txHash);
-        break;
-      case "reopened":
-        assigned = false;
-        step(
-          "Ponovno otvoreno",
-          "Procjenitelj nije predao izvještaj na vrijeme. Traženje kreće od vala 1.",
-          "reclaimMissed",
-          event.txHash
-        );
-        break;
-      case "cancelled":
-        // `reclaimMissed(jobId, false)` also emits JobCancelled, after an acceptJob.
-        if (assigned) step("Povrat", `Izvještaj nije predan na vrijeme. ${escrow} vraćeno vama.`, "reclaimMissed", event.txHash);
-        else step("Otkazano", `${escrow} vraćeno vama`, "cancelJob", event.txHash);
-        break;
-      case "expired":
-        step("Isteklo", `Nitko nije prihvatio. ${escrow} vraćeno vama.`, "expireJob", event.txHash);
-        break;
-      case "completed": {
-        const { assessorPayout, fee, clientRefund } = event;
-        settlement = { assessorPayout, fee, clientRefund };
-        step(COMPLETED_TITLE[event.method], settlementLine(settlement), event.method, event.txHash);
-        break;
-      }
-    }
-  }
-
-  if (!TERMINAL.includes(status)) {
-    if (timeline.length) timeline[timeline.length - 1].state = "current";
-    const { assessor, fee } = splitEscrow(escrowMeurc);
-    const payout = { title: "Isplata", description: settlementLine({ assessorPayout: assessor, fee, clientRefund: 0 }) };
-    const upcoming =
-      status === "Otvoren"
-        ? [
-            { title: "Dodijeljeno", description: "Prvi procjenitelj koji prihvati dobiva posao" },
-            { title: "Izvještaj predan", description: "Procjenitelj predaje šifrirani PDF" },
-            payout,
-          ]
-        : status === "Dodijeljen"
-          ? [{ title: "Izvještaj predan", description: "Procjenitelj predaje šifrirani PDF" }, payout]
-          : status === "Izvještaj predan"
-            ? [payout]
-            : [{ title: "Odluka super admina", description: "Escrow se dijeli između procjenitelja i vas" }];
-    timeline.push(...upcoming.map((s) => ({ ...s, state: "upcoming" as const })));
-  }
-  return { timeline, transactions, settlement };
+  const { passed, secondsLeft } = deadlineState(reportDeadline, nowSeconds);
+  return { reclaimable: passed, secondsLeft };
 }
 
 /** Header line next to the Job status: what happened to the escrow. */

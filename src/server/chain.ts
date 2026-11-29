@@ -1,5 +1,6 @@
 import { createPublicClient, getAddress, http, isAddress, parseAbi } from "viem";
 import { anvil, sepolia } from "viem/chains";
+import { jobMarketAbi } from "@/lib/job-market";
 import { ANVIL_DEFAULT_RPC_URL, SEPOLIA_DEFAULT_RPC_URL } from "@/lib/web3-config";
 
 /** Server-side RPC client for the configured chain (`CHAIN_ID`), read per call. */
@@ -27,6 +28,16 @@ export function getAssessorRegistryAddress(): `0x${string}` {
     throw new Error("ASSESSOR_REGISTRY_ADDRESS is not configured");
   }
   return getAddress(value);
+}
+
+/** `JobMarket.feeBps`: the platform fee on the Assessor share, in basis points. */
+export async function readFeeBps(): Promise<number> {
+  const feeBps = await getPublicClient().readContract({
+    address: getJobMarketAddress(),
+    abi: jobMarketAbi,
+    functionName: "feeBps",
+  });
+  return Number(feeBps);
 }
 
 /** OpenZeppelin AccessControl reads shared by JobMarket and AssessorRegistry. */

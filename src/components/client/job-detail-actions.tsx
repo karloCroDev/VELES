@@ -21,7 +21,7 @@ import { AUTO_RELEASE_WINDOW_SECONDS, getConfiguredJobMarketAddress, jobMarketAb
 import { cn } from "@/lib/utils";
 import { getReportSecretsAction, recordDisputeReasonAction, syncJobStatusAction } from "@/server/actions/jobs";
 import { advanceJobWavesAction } from "@/server/actions/matcher";
-import { acceptWindowState, matchingProgress, reclaimMissedState, reportDecisionWindow } from "./data";
+import { deadlineState, matchingProgress, reclaimMissedState, reportDecisionWindow } from "./data";
 import { WaveIndicator, fieldControlClass } from "./parts";
 
 /** Top Bar secondary action: copies the Job URL. Tertiary-styled on mobile per Figma 61:3021. */
@@ -459,7 +459,7 @@ export function ExpireJobButton({
   const now = useNowSeconds(acceptDeadline);
   const [pending, setPending] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const { expirable, secondsLeft } = acceptWindowState(acceptDeadline, now);
+  const { passed: expirable, secondsLeft } = deadlineState(acceptDeadline, now);
 
   const expire = async () => {
     if (pending) return;

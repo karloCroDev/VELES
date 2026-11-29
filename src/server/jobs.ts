@@ -1,19 +1,13 @@
 import { decodeFunctionData, formatUnits, getAddress, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
 import { z } from "zod";
 import type { Job } from "@prisma/client";
-import {
-  clientJobProgress,
-  formatMeurc,
-  type ClientJob,
-  type ClientJobEvent,
-  type JobStatus as ClientJobStatus,
-} from "@/components/client/data";
+import { CLIENT_JOB_STATUS, clientJobProgress, formatMeurc, type ClientJob, type ClientJobEvent } from "@/lib/client-job";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { ASSIGNED_STATUSES, JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { formatHrDate } from "@/lib/utils";
 import { geocode } from "@/server/adapters/nominatim";
-import { getJobMarketAddress, getPublicClient } from "@/server/chain";
+import { getJobMarketAddress, getPublicClient, readFeeBps } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { JobAccessDeniedError, JobNotFoundError } from "@/server/job-access";
 import { advanceJobWaves, resetJobWaves } from "@/server/matcher";
@@ -202,16 +196,6 @@ export async function syncJobStatus(token: string | null | undefined, onChainJob
   return (await readAndSyncJob(onChainJobId)).status;
 }
 
-const CLIENT_JOB_STATUS: Record<JobStatus, ClientJobStatus> = {
-  OPEN: "Otvoren",
-  ASSIGNED: "Dodijeljen",
-  REPORT_SUBMITTED: "Izvještaj predan",
-  COMPLETED: "Završen",
-  CANCELLED: "Otkazan",
-  EXPIRED: "Istekao",
-  DISPUTED: "U sporu",
-};
-
 const toMeurc = (units: bigint) => Number(formatUnits(units, MEURC_DECIMALS));
 
 const EVENT_KINDS = {
@@ -254,7 +238,7 @@ async function readClientJobEvents(onChainJobId: number): Promise<ClientJobEvent
   return events;
 }
 
-function toClientJob(job: Job, events?: ClientJobEvent[]): ClientJob {
+function toClientJob(job: Job, feeBps: number, events?: ClientJobEvent[]): ClientJob {
   const category = ASSET_CATEGORIES[job.category];
   const escrowMeurc = toMeurc(BigInt(job.price));
   const status = CLIENT_JOB_STATUS[job.status as JobStatus];
@@ -273,7 +257,13 @@ function toClientJob(job: Job, events?: ClientJobEvent[]): ClientJob {
     postedAt: formatHrDate(job.createdAt),
     location: job.location,
     photoCount: 0,
-    ...clientJobProgress(status, escrowMeurc, events ?? [{ kind: "posted", txHash: job.txHash as `0x${string}` }]),
+    feeBps,
+    ...clientJobProgress(
+      job.status as JobStatus,
+      escrowMeurc,
+      feeBps,
+      events ?? [{ kind: "posted", txHash: job.txHash as `0x${string}` }]
+    ),
   };
 }
 
@@ -281,7 +271,8 @@ function toClientJob(job: Job, events?: ClientJobEvent[]): ClientJob {
 export async function listClientJobs(token: string | null | undefined): Promise<ClientJob[]> {
   const { address } = await requireAuthSession(token);
   const jobs = await prisma.job.findMany({ where: { clientAddress: address }, orderBy: { createdAt: "desc" } });
-  return jobs.map((job) => toClientJob(job));
+  const feeBps = await readFeeBps();
+  return jobs.map((job) => toClientJob(job, feeBps));
 }
 
 /** One of the session Client's Jobs by on-chain jobId, or `null` (unknown id or another Client's Job). */
@@ -309,7 +300,7 @@ export async function findClientJob(token: string | null | undefined, jobId: str
     (await prisma.jobWave.findFirst({ where: { onChainJobId }, orderBy: { wave: "desc" } }))?.wave ??
     0;
   return {
-    ...toClientJob(job, events),
+    ...toClientJob(job, await readFeeBps(), events),
     wave,
     acceptDeadline: Number(onChain.acceptDeadline),
     reportDeadline: onChain.status === "ASSIGNED" ? Number(onChain.reportDeadline) : undefined,

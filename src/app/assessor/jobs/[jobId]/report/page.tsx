@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import { PageContent, TopBar } from "@/components/shell";
 import { ASSET_CATEGORIES, PageHeader, SectionCard, StatusBadge } from "@/components/domain";
 import { DecryptedJobDescription } from "@/components/assessor/job-description";
-import { escrowPayout, formatMeurc, PLATFORM_FEE_PERCENT } from "@/components/assessor/logic";
+import { escrowPayout, formatMeurc } from "@/components/assessor/logic";
 import { AssessmentReportCard } from "@/components/assessor/report-form";
 import { ReportProblemDialog } from "@/components/assessor/report-problem-dialog";
 import { DetailRow, Divider, Stepper, type StepItem } from "@/components/assessor/ui";
 import { AUTO_RELEASE_WINDOW_SECONDS } from "@/lib/job-market";
+import { readFeeBps } from "@/server/chain";
 import { getJobSecrets } from "@/server/job-access";
 import { readAndSyncJob } from "@/server/jobs";
 import { sessionToken } from "@/server/siwe-session";
@@ -52,7 +53,8 @@ export default async function AssessorJobReportPage({ params }: Params) {
   const reportSubmittedAt = Number(onChain.reportSubmittedAt);
 
   const category = ASSET_CATEGORIES[job.category];
-  const { gross, fee, net } = escrowPayout(job.price);
+  const feeBps = await readFeeBps();
+  const { gross, fee, net } = escrowPayout(job.price, feeBps);
   const submitted = reportSubmittedAt > 0;
   const done = job.status === "COMPLETED";
 
@@ -119,7 +121,7 @@ export default async function AssessorJobReportPage({ params }: Params) {
             <SectionCard title="Isplata">
               <dl className="flex w-full flex-col gap-4">
                 <DetailRow label="Iznos posla" value={formatMeurc(gross)} />
-                <DetailRow label={`Naknada platforme (${PLATFORM_FEE_PERCENT}%)`} value={`−${formatMeurc(fee)}`} />
+                <DetailRow label={`Naknada platforme (${(feeBps / 100).toLocaleString("hr-HR")}%)`} value={`−${formatMeurc(fee)}`} />
                 <Divider />
                 <DetailRow label="Dobivate" value={formatMeurc(net)} strong />
               </dl>

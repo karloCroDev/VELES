@@ -13,7 +13,7 @@ import {
   ReportDecision,
   ReportDownload,
 } from "@/components/client/job-detail-actions";
-import { escrowNote, formatMeurc, splitEscrow, toJobAssessor, type ClientJob } from "@/components/client/data";
+import { PLATFORM_FEE_BPS, escrowNote, formatMeurc, splitEscrow, toJobAssessor, type ClientJob } from "@/components/client/data";
 import { DetailRow, Divider, PhotoThumb, Stepper, TxLink } from "@/components/client/parts";
 import { getAssignedAssessorContact } from "@/server/job-access";
 import { findClientJob } from "@/server/jobs";
@@ -73,7 +73,7 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
   const job = await loadJob(jobId);
   if (!job) notFound();
 
-  const { assessor: assessorPayout } = splitEscrow(job.escrowMeurc);
+  const { assessor: assessorPayout } = splitEscrow(job.escrowMeurc, job.feeBps ?? PLATFORM_FEE_BPS);
 
   return (
     <>

@@ -15,6 +15,7 @@ import { recordPostedJobAction } from "@/server/actions/jobs";
 import { claimOwnershipCredentialsAction } from "@/server/actions/registry";
 import {
   formatMeurc,
+  PLATFORM_FEE_BPS,
   splitEscrow,
   type OwnershipCredential,
   type StepState,
@@ -90,7 +91,14 @@ export function ClientJobPostForm({ credentials }: { credentials: OwnershipCrede
   const summaryLength = watch("publicSummary")?.length ?? 0;
   const credential = credentials.find((c) => c.id === credentialId);
   const price = credential?.assessmentPriceMeurc ?? 0;
-  const { assessor, fee } = splitEscrow(price);
+  const { data: feeBpsRaw } = useReadContract({
+    address: jobMarket ?? undefined,
+    abi: jobMarketAbi,
+    functionName: "feeBps",
+    query: { enabled: !!jobMarket },
+  });
+  // The on-chain fee is authoritative; the default only covers the first render.
+  const { assessor, fee } = splitEscrow(price, feeBpsRaw === undefined ? PLATFORM_FEE_BPS : Number(feeBpsRaw));
   const insufficient = balance !== null && price > balance;
   const busy = stage > 0 && stage < 5;
 

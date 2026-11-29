@@ -35,9 +35,13 @@ describe("Assessment Report phase", () => {
 
 describe("Assessor payout from the escrowed price", () => {
   it("splits 90/10 like JobMarket, rounding the fee down in base units", () => {
-    expect(escrowPayout("100000000")).toEqual({ gross: 100, fee: 10, net: 90 });
+    expect(escrowPayout("100000000", 1000)).toEqual({ gross: 100, fee: 10, net: 90 });
     // 0.000015 mEURC: fee floors to 0.000001, the Assessor keeps 0.000014.
-    expect(escrowPayout("15")).toEqual({ gross: 0.000015, fee: 0.000001, net: 0.000014 });
+    expect(escrowPayout("15", 1000)).toEqual({ gross: 0.000015, fee: 0.000001, net: 0.000014 });
+  });
+
+  it("uses the on-chain feeBps", () => {
+    expect(escrowPayout("100000000", 250)).toEqual({ gross: 100, fee: 2.5, net: 97.5 });
   });
 });
 
