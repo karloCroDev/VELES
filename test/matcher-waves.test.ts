@@ -7,7 +7,7 @@ import { prisma } from "@/server/db";
 import { buildSiweMessageParams, createSiweNonceRecord, verifySiweAndCreateSession } from "@/server/siwe-session";
 import { issueOwnershipCredential } from "@/server/registry";
 import { recordPostedJob } from "@/server/jobs";
-import { advanceJobWaves, listAssessorOffers } from "@/server/matcher";
+import { advanceJobWaves, advanceJobWavesAsParticipant, listAssessorOffers } from "@/server/matcher";
 import { getRegistryPublicKey } from "@/server/registry-eddsa";
 import { getIssuerPublicKey, signAssessorCredential } from "@/server/issuer-eddsa";
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
@@ -301,6 +301,16 @@ describe("Assessor offers", () => {
     expect(await advanceJobWaves(jobId, later(122))).toMatchObject({ wave: 2, published: false, status: "ASSIGNED" });
     expect(emailsSince(from)).toEqual([]);
     expect((await listAssessorOffers(NEAR.token)).map((o) => o.onChainJobId)).not.toContain(jobId);
+  });
+
+  it("lets only the Job's Client or an invited Assessor trigger the Matcher", async () => {
+    const jobId = await postJob();
+    const stranger = await sessionToken(privateKeyToAccount(generatePrivateKey()));
+    await expect(advanceJobWavesAsParticipant(stranger, jobId)).rejects.toMatchObject({ status: 403 });
+    await expect(advanceJobWavesAsParticipant(MID.token, jobId)).rejects.toMatchObject({ status: 403 });
+    await expect(advanceJobWavesAsParticipant(clientToken, 999_999_999)).rejects.toMatchObject({ status: 404 });
+    expect(await advanceJobWavesAsParticipant(clientToken, jobId)).toMatchObject({ wave: 1, published: false });
+    expect(await advanceJobWavesAsParticipant(NEAR.token, jobId)).toMatchObject({ wave: 1, published: false });
   });
 
   it("does not advance a Cancelled Job", async () => {

@@ -10,6 +10,7 @@ import { sendEmail } from "@/server/adapters/resend";
 import { listEligibleAssessors } from "@/server/assessors";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
+import { JobAccessDeniedError, JobNotFoundError } from "@/server/job-access";
 import { readAndSyncJob } from "@/server/jobs";
 import { requireAuthSession } from "@/server/siwe-session";
 
@@ -158,6 +159,24 @@ export async function advanceJobWaves(onChainJobId: number, now: Date = new Date
   return { wave, published: true, status };
 }
 
+
+/**
+ * `advanceJobWaves` for a request by the Job's Client or an Assessor already invited to it, so no
+ * other session can make the server spend Matcher gas.
+ */
+export async function advanceJobWavesAsParticipant(
+  token: string | null | undefined,
+  onChainJobId: number
+): Promise<WaveState> {
+  const { address } = await requireAuthSession(token);
+  const job = await prisma.job.findUnique({ where: { onChainJobId } });
+  if (!job) throw new JobNotFoundError();
+  const invited =
+    job.clientAddress === address ||
+    (await prisma.jobInvite.count({ where: { onChainJobId, assessorAddress: address } })) > 0;
+  if (!invited) throw new JobAccessDeniedError("Only the Job's Client or an invited Assessor can advance its waves");
+  return advanceJobWaves(onChainJobId);
+}
 
 /**
  * Open Jobs the session Assessor is invited to, each with its `acceptJob` Merkle proof.

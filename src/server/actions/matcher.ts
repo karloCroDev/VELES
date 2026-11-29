@@ -1,15 +1,15 @@
 "use server";
 
 import { z } from "zod";
-import { advanceJobWaves, listAssessorOffers, type AssessorOffer, type WaveState } from "@/server/matcher";
-import { requireAuthSession, sessionToken } from "@/server/siwe-session";
+import { advanceJobWavesAsParticipant, listAssessorOffers, type AssessorOffer, type WaveState } from "@/server/matcher";
+import { sessionToken } from "@/server/siwe-session";
 import { toActionError, type ActionResult } from "./result";
 
-/** Called by Job / offers pages: publishes the next Matcher wave once the current window has elapsed. */
+/** Job's Client or an invited Assessor only: publishes the next Matcher wave once the current window has elapsed. */
 export async function advanceJobWavesAction(onChainJobId: number): Promise<ActionResult<WaveState>> {
   try {
-    await requireAuthSession(await sessionToken());
-    return { ok: true, ...(await advanceJobWaves(z.number().int().positive().parse(onChainJobId))) };
+    const id = z.number().int().positive().parse(onChainJobId);
+    return { ok: true, ...(await advanceJobWavesAsParticipant(await sessionToken(), id)) };
   } catch (err) {
     return toActionError(err);
   }
