@@ -13,7 +13,7 @@ import { syncJobStatusAction } from "@/server/actions/jobs";
 import type { listAssignedJobs } from "@/server/jobs";
 import type { AssessorOffer } from "@/lib/matcher";
 import { ASSESSOR_PROFILE, COMPLETED_JOBS, COMPLETED_JOBS_TOTAL } from "./data";
-import { acceptJobErrorMessage, focusOffers, splitPayout, toOfferView } from "./logic";
+import { acceptJobErrorMessage, focusOffers, offerDeadlineLabel, splitPayout, toOfferView } from "./logic";
 import { SearchField } from "./ui";
 
 export type AssignedJob = Awaited<ReturnType<typeof listAssignedJobs>>[number];
@@ -35,7 +35,15 @@ function OfferCard({ offer, linked }: { offer: AssessorOffer; linked: boolean })
   const { data: walletClient } = useWalletClient();
   const [pending, setPending] = React.useState(false);
   const [failure, setFailure] = React.useState<{ takenByOther: boolean; message: string } | null>(null);
+  const [now, setNow] = React.useState(() => Math.floor(Date.now() / 1000));
   const view = toOfferView(offer);
+  const closed = now >= offer.acceptDeadline;
+
+  React.useEffect(() => {
+    if (closed) return;
+    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => window.clearInterval(t);
+  }, [closed]);
 
   const onAccept = async () => {
     if (pending) return;
@@ -82,11 +90,11 @@ function OfferCard({ offer, linked }: { offer: AssessorOffer; linked: boolean })
             {failure.message}
           </span>
         ) : (
-          `Dobivate ${view.netMeurc} mEURC · ${view.distanceLabel}`
+          `Dobivate ${view.netMeurc} mEURC · ${view.distanceLabel} · ${offerDeadlineLabel(offer.acceptDeadline, now)}`
         )
       }
       action={
-        takenByOther ? null : (
+        takenByOther || closed ? null : (
           <Button variant="secondary" onClick={onAccept} aria-disabled={pending || undefined} aria-live="polite">
             {pending ? "Potvrđujem…" : "Prihvati posao"}
           </Button>

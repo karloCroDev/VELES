@@ -12,6 +12,7 @@ import {
   formatMeurc,
   focusOffers,
   payoutStats,
+  offerDeadlineLabel,
   toOfferView,
   payoutsToCsv,
   splitPayout,
@@ -169,6 +170,7 @@ describe("Assessor offers from the Matcher", () => {
     netPayout: "90000000",
     wave: 1,
     openToAll: false,
+    acceptDeadline: 1_800_000_300,
     proof: [] as `0x${string}`[],
   };
 
@@ -187,6 +189,11 @@ describe("Assessor offers from the Matcher", () => {
       distanceLabel: "udaljenost nepoznata",
       waveLabel: "val 3 · otvoreno svima",
     });
+  });
+
+  it("counts down to the offer's accept deadline", () => {
+    expect(offerDeadlineLabel(offer.acceptDeadline, 1_800_000_048)).toBe("ističe za 4:12");
+    expect(offerDeadlineLabel(offer.acceptDeadline, 1_800_000_300)).toBe("rok za prihvaćanje istekao");
   });
 
   it("puts the Job from the e-mail link first and flags it when it is no longer offered", () => {

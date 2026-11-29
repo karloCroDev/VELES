@@ -320,6 +320,12 @@ export function formatCountdown(totalSeconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** Offer card countdown to `acceptDeadline` (unix seconds). */
+export function offerDeadlineLabel(acceptDeadline: number, nowSeconds: number): string {
+  const left = acceptDeadline - nowSeconds;
+  return left > 0 ? `ističe za ${formatCountdown(left)}` : "rok za prihvaćanje istekao";
+}
+
 /** Job Card copy for a Matcher offer (`listAssessorOffersAction`). */
 export function toOfferView(offer: AssessorOffer) {
   return {
