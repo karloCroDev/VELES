@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { formatUnits } from "viem";
 import { PageContent, TopBar } from "@/components/shell";
+import { Button } from "@/components/ui";
 import { ASSET_CATEGORIES, PageHeader, SectionCard, StatusBadge } from "@/components/domain";
 import { DecryptedJobDescription } from "@/components/assessor/job-description";
 import { formatMeurc, splitPayout, PLATFORM_FEE_PERCENT } from "@/components/assessor/logic";
@@ -41,7 +43,16 @@ export default async function AssessorJobPage({ params }: Params) {
 
   return (
     <>
-      <TopBar breadcrumb={[{ label: "Ponuđeni poslovi", href: "/assessor/offers" }, { label: `Posao #${job.onChainJobId}` }]} />
+      <TopBar
+        breadcrumb={[{ label: "Ponuđeni poslovi", href: "/assessor/offers" }, { label: `Posao #${job.onChainJobId}` }]}
+        actions={
+          <Button asChild>
+            <Link href={`/assessor/jobs/${job.onChainJobId}/report`}>
+              {job.status === "ASSIGNED" ? "Predaj izvještaj" : "Izvještaj i isplata"}
+            </Link>
+          </Button>
+        }
+      />
       <PageContent>
         <PageHeader
           title={
