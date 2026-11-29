@@ -1,4 +1,4 @@
-import { formatUnits, isAddressEqual, isHash, parseEventLogs } from "viem";
+import { formatUnits, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
 import { z } from "zod";
 import type { Job } from "@prisma/client";
 import { formatHrDate } from "@/components/admin/logic";
@@ -72,9 +72,11 @@ export async function recordPostedJob(
   return { onChainJobId, status: job.status, price: job.price };
 }
 
-/** Mirrors the on-chain Job status into PostgreSQL (e.g. after `cancelJob`). */
-export async function syncJobStatus(token: string | null | undefined, onChainJobId: number): Promise<JobStatus> {
-  await requireAuthSession(token);
+/**
+ * Reads the Job from JobMarket and mirrors its status and assigned Assessor into PostgreSQL
+ * (covers `cancelJob`, `acceptJob` and `expireJob` receipts without trusting the caller).
+ */
+export async function readAndSyncJob(onChainJobId: number) {
   const job = await getPublicClient().readContract({
     address: getJobMarketAddress(),
     abi: jobMarketAbi,
@@ -82,8 +84,15 @@ export async function syncJobStatus(token: string | null | undefined, onChainJob
     args: [BigInt(onChainJobId)],
   });
   const status = JOB_STATUSES[job.status];
-  await prisma.job.updateMany({ where: { onChainJobId }, data: { status } });
-  return status;
+  const assessorAddress = job.assessor === zeroAddress ? null : job.assessor;
+  await prisma.job.updateMany({ where: { onChainJobId }, data: { status, assessorAddress } });
+  return { ...job, status, assessorAddress };
+}
+
+/** Mirrors the on-chain Job status into PostgreSQL (e.g. after `cancelJob`, `acceptJob`, `expireJob`). */
+export async function syncJobStatus(token: string | null | undefined, onChainJobId: number): Promise<JobStatus> {
+  await requireAuthSession(token);
+  return (await readAndSyncJob(onChainJobId)).status;
 }
 
 const CLIENT_JOB_STATUS: Record<JobStatus, ClientJobStatus> = {
