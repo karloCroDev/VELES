@@ -6,7 +6,8 @@ import { prisma } from "@/server/db";
 import { buildSiweMessageParams, createSiweNonceRecord, verifySiweAndCreateSession } from "@/server/siwe-session";
 import { issueOwnershipCredential, listClientOwnershipCredentials } from "@/server/registry";
 import { approveAssessorApplication, getOwnAssessorApplication, submitAssessorApplication } from "@/server/assessors";
-import { recordDisputeReason, recordPostedJob, recordSubmittedReport } from "@/server/jobs";
+import { recordDisputeReason, recordPostedJob, recordSubmittedReport, syncJobStatus } from "@/server/jobs";
+import { computeDisputeSplit } from "@/components/admin/logic";
 import { JobAccessDeniedError, getJobSecrets, getReportSecrets, listDisputes } from "@/server/job-access";
 import { getIssuerPublicKey } from "@/server/issuer-eddsa";
 import { getRegistryPublicKey } from "@/server/registry-eddsa";
@@ -300,7 +301,13 @@ describe("Assessment Report and dispute access", () => {
   });
 
   it("closes Super Admin access once the dispute is resolved; the Client keeps the report", async () => {
-    await send(SUPER_ADMIN, jobMarket, jobMarketAbi, "resolveDispute", [BigInt(jobId), 5_000]);
+    // The UI split for 65 % to the Assessor must match the JobCompleted payout on chain.
+    const split = computeDisputeSplit(100n * 10n ** 6n, 65, 1000);
+    const receipt = await send(SUPER_ADMIN, jobMarket, jobMarketAbi, "resolveDispute", [BigInt(jobId), split.assessorBps]);
+    const [{ args }] = parseEventLogs({ abi: jobMarketAbi, eventName: "JobCompleted", logs: receipt.logs });
+    expect(args).toMatchObject({ assessorPayout: 58_500_000n, fee: 6_500_000n, clientRefund: 35_000_000n });
+    expect([split.assessorNet, split.platformFee, split.clientRefund]).toEqual([args.assessorPayout, args.fee, args.clientRefund]);
+    expect(await syncJobStatus(tokens.admin, jobId)).toBe("COMPLETED");
     await expect(getJobSecrets(tokens.admin, jobId)).rejects.toBeInstanceOf(JobAccessDeniedError);
     await expect(getReportSecrets(tokens.admin, jobId)).rejects.toBeInstanceOf(JobAccessDeniedError);
     expect(await getReportSecrets(tokens.client, jobId)).toMatchObject({ reportKey: REPORT_KEY, status: "COMPLETED" });

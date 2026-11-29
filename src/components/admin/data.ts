@@ -3,69 +3,7 @@
  * Replace with Server Actions / Prisma queries once the admin APIs exist.
  */
 import { ASSET_CATEGORIES } from "@/components/domain";
-import { meurc, type CriterionKind, type RegistryCategory, type WindowValues } from "./logic";
-
-/* ------------------------------------------------------------------ Disputes */
-
-export interface DisputeStatement {
-  party: "client" | "assessor";
-  author: string;
-  text: string;
-}
-
-export interface DisputeDocument {
-  name: string;
-  meta: string;
-  txHash: string;
-}
-
-export interface DisputedJob {
-  jobId: number;
-  categoryLabel: string;
-  location: string;
-  escrow: bigint;
-  openedAt: string;
-  statements: DisputeStatement[];
-  documents: DisputeDocument[];
-  /** Initial assessor share proposed in the decision card. */
-  proposedAssessorPercent: number;
-}
-
-export const DISPUTED_JOB: DisputedJob = {
-  jobId: 1039,
-  categoryLabel: "Brodica",
-  location: "Split",
-  escrow: meurc(300),
-  openedAt: "27. 11. 2026. u 16:20",
-  statements: [
-    {
-      party: "client",
-      author: "Klijent · 0x9c11…7b20",
-      text: "Izvještaj ne navodi oštećenje propelera koje je vidljivo na slikama 3 i 4. Tražim povrat dijela iznosa.",
-    },
-    {
-      party: "assessor",
-      author: "Procjenitelj · Ante Perić",
-      text: "Propeler nije bio dostupan za pregled jer je plovilo bilo u moru. To je navedeno u napomeni na strani 2.",
-    },
-  ],
-  documents: [
-    {
-      name: "Opis_i_slike_1039.zip",
-      meta: "6 slika · objavljeno 25. 11.",
-      txHash: "0x44ad7e0c9b2f61a3d5e7c9b1a3f5d7e9c1b3a5d7f9e1c3b5a7d9f1e3c5a719c3",
-    },
-    {
-      name: "Izvjestaj_procjene_1039.pdf",
-      meta: "2,8 MB · predano 27. 11.",
-      txHash: "0x7f02c4e6a8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8be55",
-    },
-  ],
-  proposedAssessorPercent: 60,
-};
-
-/** Current platform fee (basis points), as configured in Postavke platforme. */
-export const PLATFORM_FEE_BPS = 1000;
+import { type CriterionKind, type RegistryCategory, type WindowValues } from "./logic";
 
 /* ------------------------------------------------------------------ Platform settings */
 
