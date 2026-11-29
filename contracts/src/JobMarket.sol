@@ -5,6 +5,8 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {AssessorRegistry} from "./AssessorRegistry.sol";
+import {MerkleProof} from "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 
 /// @notice Generated Groth16 verifier for the `ownershipCredential` circuit.
 interface IOwnershipCredentialVerifier {
@@ -23,10 +25,14 @@ contract JobMarket is AccessControl, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     bytes32 public constant SUPER_ADMIN = keccak256("SUPER_ADMIN");
+    /// @notice Backend Matcher wallet that publishes invite waves.
+    bytes32 public constant MATCHER = keccak256("MATCHER");
+    /// @notice Time after `postJob` during which an Assessor can accept; afterwards anyone can expire the Job.
+    uint256 public constant ACCEPT_WINDOW = 5 minutes;
     /// @notice Max age of the `timestamp` public input of an ownership proof.
     uint256 public constant PROOF_MAX_AGE = 1 hours;
 
-    /// @dev Full lifecycle from the spec; this contract implements Open -> Cancelled so far.
+    /// @dev Full lifecycle from the spec; this contract implements Open -> Assigned | Cancelled | Expired so far.
     enum JobStatus {
         Open,
         Assigned,
@@ -46,6 +52,11 @@ contract JobMarket is AccessControl, ReentrancyGuard {
         bytes32 descriptionHash;
         string descriptionCid;
         string publicSummary;
+        address assessor;
+        uint256 acceptDeadline;
+        /// @dev StandardMerkleTree root over ["uint256", "address"] leaves (jobId, Assessor) of the latest wave.
+        bytes32 inviteRoot;
+        bool openToAll;
     }
 
     /// @notice Groth16 proof plus the `now` public input it was generated with.
@@ -58,6 +69,7 @@ contract JobMarket is AccessControl, ReentrancyGuard {
 
     IERC20 public immutable meurc;
     IOwnershipCredentialVerifier public immutable ownershipVerifier;
+    AssessorRegistry public immutable assessorRegistry;
     /// @notice Registry EdDSA (BabyJubJub) public key that must sign ownership Credentials.
     uint256 public immutable registryAx;
     uint256 public immutable registryAy;
@@ -78,6 +90,9 @@ contract JobMarket is AccessControl, ReentrancyGuard {
         string publicSummary
     );
     event JobCancelled(uint256 indexed jobId, address indexed client, uint256 refund);
+    event WavePublished(uint256 indexed jobId, bytes32 inviteRoot, bool openToAll);
+    event JobAccepted(uint256 indexed jobId, address indexed assessor);
+    event JobExpired(uint256 indexed jobId, address indexed client, uint256 refund);
     event CategoryPriceSet(uint8 indexed category, uint256 price);
 
     error UnpricedCategory(uint8 category);
@@ -85,16 +100,22 @@ contract JobMarket is AccessControl, ReentrancyGuard {
     error InvalidOwnershipProof();
     error NotJobClient();
     error JobNotOpen();
+    error AcceptWindowClosed();
+    error AcceptWindowOpen();
+    error NotEligibleAssessor();
+    error NotInvited();
 
     constructor(
         IERC20 meurc_,
         IOwnershipCredentialVerifier ownershipVerifier_,
+        AssessorRegistry assessorRegistry_,
         uint256 registryAx_,
         uint256 registryAy_,
         address superAdmin
     ) {
         meurc = meurc_;
         ownershipVerifier = ownershipVerifier_;
+        assessorRegistry = assessorRegistry_;
         registryAx = registryAx_;
         registryAy = registryAy_;
         _grantRole(DEFAULT_ADMIN_ROLE, superAdmin);
@@ -144,7 +165,11 @@ contract JobMarket is AccessControl, ReentrancyGuard {
             vehicleCommitment: vehicleCommitment,
             descriptionHash: descriptionHash,
             descriptionCid: descriptionCid,
-            publicSummary: publicSummary
+            publicSummary: publicSummary,
+            assessor: address(0),
+            acceptDeadline: block.timestamp + ACCEPT_WINDOW,
+            inviteRoot: bytes32(0),
+            openToAll: false
         });
         meurc.safeTransferFrom(msg.sender, address(this), price);
         emit JobPosted(
@@ -160,6 +185,40 @@ contract JobMarket is AccessControl, ReentrancyGuard {
         job.status = JobStatus.Cancelled;
         meurc.safeTransfer(msg.sender, job.price);
         emit JobCancelled(jobId, msg.sender, job.price);
+    }
+
+    /// @notice Replaces the invite list of an Open Job with the next wave, or opens it to every eligible Assessor.
+    function publishWave(uint256 jobId, bytes32 inviteRoot, bool openToAll) external onlyRole(MATCHER) {
+        Job storage job = _jobs[jobId];
+        if (job.status != JobStatus.Open) revert JobNotOpen();
+        job.inviteRoot = inviteRoot;
+        job.openToAll = openToAll;
+        emit WavePublished(jobId, inviteRoot, openToAll);
+    }
+
+    /// @notice First eligible, invited Assessor to call wins the Job; later calls revert with `JobNotOpen`.
+    function acceptJob(uint256 jobId, bytes32[] calldata proof) external {
+        Job storage job = _jobs[jobId];
+        if (job.status != JobStatus.Open) revert JobNotOpen();
+        if (block.timestamp >= job.acceptDeadline) revert AcceptWindowClosed();
+        if (!assessorRegistry.isEligible(msg.sender, job.category)) revert NotEligibleAssessor();
+        if (!job.openToAll) {
+            bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(jobId, msg.sender))));
+            if (!MerkleProof.verify(proof, job.inviteRoot, leaf)) revert NotInvited();
+        }
+        job.status = JobStatus.Assigned;
+        job.assessor = msg.sender;
+        emit JobAccepted(jobId, msg.sender);
+    }
+
+    /// @notice Anyone can expire an Open Job past its accept deadline; the full escrow returns to the Client.
+    function expireJob(uint256 jobId) external nonReentrant {
+        Job storage job = _jobs[jobId];
+        if (job.status != JobStatus.Open) revert JobNotOpen();
+        if (block.timestamp < job.acceptDeadline) revert AcceptWindowOpen();
+        job.status = JobStatus.Expired;
+        meurc.safeTransfer(job.client, job.price);
+        emit JobExpired(jobId, job.client, job.price);
     }
 
     function getJob(uint256 jobId) external view returns (Job memory) {
