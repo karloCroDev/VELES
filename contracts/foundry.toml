@@ -14,3 +14,6 @@ remappings = [
 [rpc_endpoints]
 anvil = "${ANVIL_RPC_URL}"
 sepolia = "${SEPOLIA_RPC_URL}"
+
+[etherscan]
+sepolia = { key = "${ETHERSCAN_API_KEY}" }
