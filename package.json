@@ -16,7 +16,10 @@
     "test:contracts": "PATH=\"$HOME/.foundry/bin:$PATH\" forge test --root contracts",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
-    "db:migrate": "prisma migrate dev"
+    "db:migrate": "prisma migrate dev",
+    "keys:eddsa": "node scripts/generate-eddsa-keys.ts",
+    "deploy:anvil": "PATH=\"$HOME/.foundry/bin:$PATH\" forge script script/Deploy.s.sol:DeployScript --root contracts --rpc-url anvil --broadcast",
+    "deploy:sepolia": "bash scripts/deploy-sepolia.sh"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.9",
