@@ -23,6 +23,7 @@ contract JobMarketTest is Test {
     address internal stranger = makeAddr("stranger");
     address internal matcher = makeAddr("matcher");
     address internal assessor = A.WALLET;
+    address internal treasury = makeAddr("treasury");
 
     bytes32 internal constant DESCRIPTION_HASH = keccak256("encrypted description");
     string internal constant DESCRIPTION_CID = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
@@ -35,7 +36,7 @@ contract JobMarketTest is Test {
         registry = new AssessorRegistry(
             IAssessorCredentialVerifier(address(new AssessorCredentialVerifier())), A.ISSUER_AX, A.ISSUER_AY, superAdmin
         );
-        market = new JobMarket(meurc, verifier, registry, F.REGISTRY_AX, F.REGISTRY_AY, superAdmin);
+        market = new JobMarket(meurc, verifier, registry, F.REGISTRY_AX, F.REGISTRY_AY, superAdmin, treasury);
         vm.startPrank(superAdmin);
         market.grantRole(market.MATCHER(), matcher);
         registry.grantRole(registry.JOB_MARKET(), address(market));
@@ -151,7 +152,7 @@ contract JobMarketTest is Test {
     }
 
     function test_RevertWhen_ProofUsesAnotherRegistryKey() public {
-        JobMarket otherRegistry = new JobMarket(meurc, verifier, registry, F.REGISTRY_AX + 1, F.REGISTRY_AY, superAdmin);
+        JobMarket otherRegistry = new JobMarket(meurc, verifier, registry, F.REGISTRY_AX + 1, F.REGISTRY_AY, superAdmin, treasury);
         vm.startPrank(client);
         meurc.approve(address(otherRegistry), type(uint256).max);
         vm.expectRevert(JobMarket.InvalidOwnershipProof.selector);
@@ -401,5 +402,330 @@ contract JobMarketTest is Test {
         vm.prank(client);
         vm.expectRevert(JobMarket.JobNotOpen.selector);
         market.cancelJob(jobId);
+    }
+
+    bytes32 internal constant REPORT_HASH = keccak256("encrypted Assessment Report");
+    string internal constant REPORT_CID = "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku";
+
+    function _assignedJob() internal returns (uint256 jobId) {
+        jobId = _postAsClient();
+        bytes32[] memory proof = _publishInvite(jobId);
+        vm.prank(assessor);
+        market.acceptJob(jobId, proof);
+    }
+
+    function test_FeeConfigAndWindows() public view {
+        assertEq(market.feeBps(), 1000);
+        assertEq(market.treasury(), treasury);
+        assertEq(market.REPORT_WINDOW(), 3 minutes);
+        assertEq(market.AUTO_RELEASE_WINDOW(), 2 minutes);
+    }
+
+    function test_AcceptJobSetsReportDeadline() public {
+        uint256 jobId = _assignedJob();
+        assertEq(market.getJob(jobId).reportDeadline, block.timestamp + 3 minutes);
+    }
+
+    function test_AssessorSubmitsReportBeforeDeadline() public {
+        uint256 jobId = _assignedJob();
+        vm.warp(market.getJob(jobId).reportDeadline - 1);
+
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.ReportSubmitted(jobId, assessor, REPORT_HASH, REPORT_CID);
+        vm.prank(assessor);
+        market.submitReport(jobId, REPORT_HASH, REPORT_CID);
+
+        JobMarket.Job memory job = market.getJob(jobId);
+        assertEq(uint8(job.status), uint8(JobMarket.JobStatus.ReportSubmitted));
+        assertEq(job.reportHash, REPORT_HASH);
+        assertEq(job.reportCid, REPORT_CID);
+        assertEq(job.reportSubmittedAt, block.timestamp);
+    }
+
+    function test_RevertWhen_NonAssessorSubmitsReport() public {
+        uint256 jobId = _assignedJob();
+        vm.prank(client);
+        vm.expectRevert(JobMarket.NotJobAssessor.selector);
+        market.submitReport(jobId, REPORT_HASH, REPORT_CID);
+    }
+
+    function test_RevertWhen_SubmittingReportForJobThatIsNotAssigned() public {
+        uint256 jobId = _assignedJob();
+        vm.startPrank(assessor);
+        market.submitReport(jobId, REPORT_HASH, REPORT_CID);
+        vm.expectRevert(JobMarket.JobNotAssigned.selector);
+        market.submitReport(jobId, REPORT_HASH, REPORT_CID);
+        vm.stopPrank();
+    }
+
+    function test_RevertWhen_SubmittingReportAtDeadline() public {
+        uint256 jobId = _assignedJob();
+        vm.warp(market.getJob(jobId).reportDeadline);
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.ReportWindowClosed.selector);
+        market.submitReport(jobId, REPORT_HASH, REPORT_CID);
+    }
+
+    uint256 internal constant CAR_FEE = 10 * 10 ** 6;
+
+    function _reportedJob() internal returns (uint256 jobId) {
+        jobId = _assignedJob();
+        vm.prank(assessor);
+        market.submitReport(jobId, REPORT_HASH, REPORT_CID);
+    }
+
+    function _assertPaidOut(uint256 jobId, uint256 assessorAmount, uint256 fee, uint256 clientAmount, uint256 clientBefore)
+        internal
+        view
+    {
+        assertEq(meurc.balanceOf(assessor), assessorAmount);
+        assertEq(meurc.balanceOf(treasury), fee);
+        assertEq(meurc.balanceOf(client), clientBefore + clientAmount);
+        assertEq(meurc.balanceOf(address(market)), 0);
+        assertEq(uint8(market.getJob(jobId).status), uint8(JobMarket.JobStatus.Completed));
+    }
+
+    function test_ClientConfirmsJobPaying90PercentToAssessorAnd10PercentFee() public {
+        uint256 jobId = _reportedJob();
+        uint256 clientBefore = meurc.balanceOf(client);
+
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.JobCompleted(jobId, assessor, 90 * 10 ** 6, CAR_FEE, 0);
+        vm.prank(client);
+        market.confirmJob(jobId);
+
+        _assertPaidOut(jobId, 90 * 10 ** 6, CAR_FEE, 0, clientBefore);
+        assertEq(registry.getAssessor(assessor).completedJobs, 1);
+    }
+
+    function test_RevertWhen_NonClientConfirmsJob() public {
+        uint256 jobId = _reportedJob();
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.NotJobClient.selector);
+        market.confirmJob(jobId);
+    }
+
+    function test_RevertWhen_ConfirmingJobWithoutReport() public {
+        uint256 jobId = _assignedJob();
+        vm.prank(client);
+        vm.expectRevert(JobMarket.ReportNotSubmitted.selector);
+        market.confirmJob(jobId);
+    }
+
+    function test_AssessorClaimsAutoReleaseAfterWindow() public {
+        uint256 jobId = _reportedJob();
+        uint256 clientBefore = meurc.balanceOf(client);
+        vm.warp(market.getJob(jobId).reportSubmittedAt + 2 minutes);
+
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.JobCompleted(jobId, assessor, 90 * 10 ** 6, CAR_FEE, 0);
+        vm.prank(assessor);
+        market.claimAutoRelease(jobId);
+
+        _assertPaidOut(jobId, 90 * 10 ** 6, CAR_FEE, 0, clientBefore);
+        assertEq(registry.getAssessor(assessor).completedJobs, 1);
+    }
+
+    function test_RevertWhen_ClaimingAutoReleaseBeforeWindow() public {
+        uint256 jobId = _reportedJob();
+        vm.warp(market.getJob(jobId).reportSubmittedAt + 2 minutes - 1);
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.AutoReleaseWindowOpen.selector);
+        market.claimAutoRelease(jobId);
+    }
+
+    function test_RevertWhen_NonAssessorClaimsAutoRelease() public {
+        uint256 jobId = _reportedJob();
+        vm.warp(block.timestamp + 2 minutes);
+        vm.prank(client);
+        vm.expectRevert(JobMarket.NotJobAssessor.selector);
+        market.claimAutoRelease(jobId);
+    }
+
+    function test_RevertWhen_ClaimingAutoReleaseAfterConfirm() public {
+        uint256 jobId = _reportedJob();
+        vm.prank(client);
+        market.confirmJob(jobId);
+        vm.warp(block.timestamp + 2 minutes);
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.ReportNotSubmitted.selector);
+        market.claimAutoRelease(jobId);
+    }
+
+    function _disputedJob() internal returns (uint256 jobId) {
+        jobId = _reportedJob();
+        vm.prank(client);
+        market.openDispute(jobId);
+    }
+
+    function test_ClientOpensDisputeWithinWindow() public {
+        uint256 jobId = _reportedJob();
+        vm.warp(market.getJob(jobId).reportSubmittedAt + 2 minutes - 1);
+
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.DisputeOpened(jobId, client);
+        vm.prank(client);
+        market.openDispute(jobId);
+
+        assertEq(uint8(market.getJob(jobId).status), uint8(JobMarket.JobStatus.Disputed));
+        assertEq(registry.getAssessor(assessor).disputedJobs, 1);
+        assertEq(meurc.balanceOf(address(market)), CAR_PRICE);
+    }
+
+    function test_RevertWhen_OpeningDisputeAfterWindow() public {
+        uint256 jobId = _reportedJob();
+        vm.warp(market.getJob(jobId).reportSubmittedAt + 2 minutes);
+        vm.prank(client);
+        vm.expectRevert(JobMarket.AutoReleaseWindowClosed.selector);
+        market.openDispute(jobId);
+    }
+
+    function test_RevertWhen_NonClientOpensDispute() public {
+        uint256 jobId = _reportedJob();
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.NotJobClient.selector);
+        market.openDispute(jobId);
+    }
+
+    function test_RevertWhen_OpeningDisputeWithoutReport() public {
+        uint256 jobId = _assignedJob();
+        vm.prank(client);
+        vm.expectRevert(JobMarket.ReportNotSubmitted.selector);
+        market.openDispute(jobId);
+    }
+
+    function test_RevertWhen_DisputedJobIsConfirmedOrAutoReleased() public {
+        uint256 jobId = _disputedJob();
+        vm.prank(client);
+        vm.expectRevert(JobMarket.ReportNotSubmitted.selector);
+        market.confirmJob(jobId);
+        vm.warp(block.timestamp + 2 minutes);
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.ReportNotSubmitted.selector);
+        market.claimAutoRelease(jobId);
+    }
+
+    function _resolve(uint256 jobId, uint16 assessorBps) internal {
+        vm.prank(superAdmin);
+        market.resolveDispute(jobId, assessorBps);
+    }
+
+    function test_ResolveDisputeFullyForAssessor() public {
+        uint256 jobId = _disputedJob();
+        uint256 clientBefore = meurc.balanceOf(client);
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.JobCompleted(jobId, assessor, 90 * 10 ** 6, CAR_FEE, 0);
+        _resolve(jobId, 10_000);
+        _assertPaidOut(jobId, 90 * 10 ** 6, CAR_FEE, 0, clientBefore);
+        // Resolution does not add to completedJobs; the dispute is already counted.
+        assertEq(registry.getAssessor(assessor).completedJobs, 0);
+        assertEq(registry.getAssessor(assessor).disputedJobs, 1);
+    }
+
+    function test_ResolveDisputeFullyForClientWithoutFee() public {
+        uint256 jobId = _disputedJob();
+        uint256 clientBefore = meurc.balanceOf(client);
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.JobCompleted(jobId, assessor, 0, 0, CAR_PRICE);
+        _resolve(jobId, 0);
+        _assertPaidOut(jobId, 0, 0, CAR_PRICE, clientBefore);
+    }
+
+    function test_ResolveDisputeOddBpsLeavesNoDustInContract() public {
+        // Price 100.000001 mEURC at 33.33%: share 33.330000 (floored), fee 3.333000, Client gets 66.670001.
+        vm.prank(superAdmin);
+        market.setCategoryPrice(F.CATEGORY, 100_000_001);
+        uint256 jobId = _disputedJob();
+        uint256 clientBefore = meurc.balanceOf(client);
+        _resolve(jobId, 3333);
+        _assertPaidOut(jobId, 29_997_000, 3_333_000, 66_670_001, clientBefore);
+    }
+
+    function test_RevertWhen_ResolvingDisputeAbove10000Bps() public {
+        uint256 jobId = _disputedJob();
+        vm.prank(superAdmin);
+        vm.expectRevert(JobMarket.InvalidAssessorBps.selector);
+        market.resolveDispute(jobId, 10_001);
+    }
+
+    function test_RevertWhen_NonSuperAdminResolvesDispute() public {
+        uint256 jobId = _disputedJob();
+        bytes32 role = market.SUPER_ADMIN();
+        vm.prank(client);
+        vm.expectRevert(abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, client, role));
+        market.resolveDispute(jobId, 0);
+    }
+
+    function test_RevertWhen_ResolvingJobThatIsNotDisputed() public {
+        uint256 jobId = _reportedJob();
+        vm.prank(superAdmin);
+        vm.expectRevert(JobMarket.JobNotDisputed.selector);
+        market.resolveDispute(jobId, 5000);
+    }
+
+    function test_RevertWhen_ReclaimingBeforeReportDeadline() public {
+        uint256 jobId = _assignedJob();
+        vm.warp(market.getJob(jobId).reportDeadline - 1);
+        vm.prank(client);
+        vm.expectRevert(JobMarket.ReportWindowOpen.selector);
+        market.reclaimMissed(jobId, false);
+    }
+
+    function test_RevertWhen_NonClientReclaims() public {
+        uint256 jobId = _assignedJob();
+        vm.warp(market.getJob(jobId).reportDeadline);
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.NotJobClient.selector);
+        market.reclaimMissed(jobId, false);
+    }
+
+    function test_RevertWhen_ReclaimingAfterReportWasSubmitted() public {
+        uint256 jobId = _reportedJob();
+        vm.warp(market.getJob(jobId).reportDeadline);
+        vm.prank(client);
+        vm.expectRevert(JobMarket.JobNotAssigned.selector);
+        market.reclaimMissed(jobId, false);
+    }
+
+    function test_ReclaimMissedRefundsFullPriceAndCancels() public {
+        uint256 jobId = _assignedJob();
+        uint256 clientBefore = meurc.balanceOf(client);
+        vm.warp(market.getJob(jobId).reportDeadline);
+
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.JobCancelled(jobId, client, CAR_PRICE);
+        vm.prank(client);
+        market.reclaimMissed(jobId, false);
+
+        assertEq(meurc.balanceOf(client), clientBefore + CAR_PRICE);
+        assertEq(meurc.balanceOf(address(market)), 0);
+        assertEq(uint8(market.getJob(jobId).status), uint8(JobMarket.JobStatus.Cancelled));
+        assertEq(registry.getAssessor(assessor).missedJobs, 1);
+    }
+
+    function test_ReclaimMissedReopensJobForANewWaveAndAccept() public {
+        uint256 jobId = _assignedJob();
+        vm.warp(market.getJob(jobId).reportDeadline);
+
+        vm.expectEmit(true, true, false, true, address(market));
+        emit JobMarket.JobReopened(jobId, assessor, block.timestamp + 5 minutes);
+        vm.prank(client);
+        market.reclaimMissed(jobId, true);
+
+        JobMarket.Job memory job = market.getJob(jobId);
+        assertEq(uint8(job.status), uint8(JobMarket.JobStatus.Open));
+        assertEq(job.assessor, address(0));
+        assertEq(job.inviteRoot, bytes32(0));
+        assertFalse(job.openToAll);
+        assertEq(job.acceptDeadline, block.timestamp + 5 minutes);
+        assertEq(meurc.balanceOf(address(market)), CAR_PRICE);
+        assertEq(registry.getAssessor(assessor).missedJobs, 1);
+
+        bytes32[] memory proof = _publishInvite(jobId);
+        vm.prank(assessor);
+        market.acceptJob(jobId, proof);
+        job = market.getJob(jobId);
+        assertEq(uint8(job.status), uint8(JobMarket.JobStatus.Assigned));
+        assertEq(job.reportDeadline, block.timestamp + 3 minutes);
     }
 }

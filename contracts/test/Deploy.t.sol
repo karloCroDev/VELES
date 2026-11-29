@@ -25,4 +25,14 @@ contract DeployScriptTest is Test {
         assertTrue(market.hasRole(market.MATCHER(), matcher));
         assertTrue(registry.hasRole(registry.JOB_MARKET(), address(market)));
     }
+
+    function test_TreasuryDefaultsToSuperAdminAndReadsEnv() public {
+        (, JobMarket market,) = new DeployScript().run();
+        assertTrue(market.hasRole(market.SUPER_ADMIN(), market.treasury()));
+
+        address treasury = makeAddr("treasury");
+        vm.setEnv("TREASURY_ADDRESS", vm.toString(treasury));
+        (, market,) = new DeployScript().run();
+        assertEq(market.treasury(), treasury);
+    }
 }

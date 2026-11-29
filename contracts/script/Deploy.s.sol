@@ -14,7 +14,8 @@ import {AssessorCredentialVerifier} from "../src/AssessorCredentialVerifier.sol"
 /// @dev Requires REGISTRY_PUBLIC_KEY_AX / REGISTRY_PUBLIC_KEY_AY and ISSUER_PUBLIC_KEY_AX /
 ///      ISSUER_PUBLIC_KEY_AY and MATCHER_ADDRESS (see .env.example).
 ///      SUPER_ADMIN_ADDRESS defaults to the broadcasting account; role grants (MATCHER, JOB_MARKET) only
-///      happen when the broadcaster is the SUPER_ADMIN.
+///      happen when the broadcaster is the SUPER_ADMIN. TREASURY_ADDRESS (platform fee recipient) defaults
+///      to the SUPER_ADMIN.
 contract DeployScript is Script {
     function run() public returns (MockEURC meurc, JobMarket market, AssessorRegistry assessorRegistry) {
         uint256 registryAx = vm.envUint("REGISTRY_PUBLIC_KEY_AX");
@@ -26,6 +27,7 @@ contract DeployScript is Script {
         vm.startBroadcast();
         (, address broadcaster,) = vm.readCallers();
         address superAdmin = vm.envOr("SUPER_ADMIN_ADDRESS", broadcaster);
+        address treasury = vm.envOr("TREASURY_ADDRESS", superAdmin);
         meurc = new MockEURC();
         OwnershipCredentialVerifier verifier = new OwnershipCredentialVerifier();
         AssessorCredentialVerifier assessorVerifier = new AssessorCredentialVerifier();
@@ -33,7 +35,10 @@ contract DeployScript is Script {
             IAssessorCredentialVerifier(address(assessorVerifier)), issuerAx, issuerAy, superAdmin
         );
         market = new JobMarket(
-            meurc, IOwnershipCredentialVerifier(address(verifier)), assessorRegistry, registryAx, registryAy, superAdmin
+            meurc, IOwnershipCredentialVerifier(address(verifier)), assessorRegistry, registryAx,
+            registryAy,
+            superAdmin,
+            treasury
         );
         console2.log("MockEURC (mEURC) deployed at:", address(meurc));
         console2.log("OwnershipCredentialVerifier deployed at:", address(verifier));
