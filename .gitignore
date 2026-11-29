@@ -32,3 +32,4 @@ public/circuits/*.zkey
 *.log
 .DS_Store
 .claude/worktrees/
+.demo-credentials/
