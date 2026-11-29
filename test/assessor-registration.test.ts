@@ -1,0 +1,178 @@
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { prisma } from "@/server/db";
+import { buildSiweMessageParams, createSiweNonceRecord, verifySiweAndCreateSession } from "@/server/siwe-session";
+import { SuperAdminRequiredError } from "@/server/registry";
+import {
+  approveAssessorApplication,
+  getOwnAssessorApplication,
+  listEligibleAssessors,
+  recordAssessorRegistration,
+  recordAssessorRevocation,
+  submitAssessorApplication,
+} from "@/server/assessors";
+import { getIssuerPublicKey } from "@/server/issuer-eddsa";
+import { assessorRegistryAbi } from "@/lib/assessor-registry";
+import { assessorCommitment, generateAssessorSecret, proveAssessorCredential } from "@/lib/assessor-credential";
+import { foundryArtifact, startAnvil } from "./helpers/anvil";
+
+vi.mock("@/server/adapters/nominatim", () => ({
+  geocode: vi.fn(async () => ({ lat: 45.8128, lon: 15.9452 })),
+}));
+
+const SUPER_ADMIN = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
+const ASSESSOR = privateKeyToAccount("0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6");
+const STRANGER = privateKeyToAccount("0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a");
+const ISSUER_KEY = "0x" + "33".repeat(32);
+const ARTIFACTS = {
+  wasm: path.resolve("public/circuits/assessorCredential.wasm"),
+  zkey: path.resolve("public/circuits/assessorCredential.zkey"),
+};
+// OSOBNO (bit 0) + PLOVILO (bit 3)
+const CATEGORIES = 0b1001;
+
+async function sessionToken(account: PrivateKeyAccount): Promise<string> {
+  const { nonce, sessionId } = await createSiweNonceRecord();
+  const { message } = buildSiweMessageParams({ address: account.address, chainId: 31337, nonce });
+  const { token } = await verifySiweAndCreateSession({
+    message,
+    signature: await account.signMessage({ message }),
+    expectedDomain: "localhost:3000",
+    pendingSessionId: sessionId,
+  });
+  return token;
+}
+
+let anvil: Awaited<ReturnType<typeof startAnvil>>;
+let registry: `0x${string}`;
+const tokens: Record<"admin" | "assessor" | "stranger", string> = { admin: "", assessor: "", stranger: "" };
+const wallets = [ASSESSOR.address, STRANGER.address];
+
+async function deploy(contract: string, args: unknown[] = []): Promise<`0x${string}`> {
+  const { abi, bytecode } = foundryArtifact(contract);
+  const hash = await anvil.wallet(SUPER_ADMIN).deployContract({ abi, bytecode, args });
+  return (await anvil.publicClient.waitForTransactionReceipt({ hash })).contractAddress!;
+}
+
+async function cleanup() {
+  await prisma.assessorApplication.deleteMany({ where: { walletAddress: { in: wallets } } });
+  await prisma.assessor.deleteMany({ where: { walletAddress: { in: wallets } } });
+}
+
+beforeAll(async () => {
+  anvil = await startAnvil();
+  const meurc = await deploy("MockEURC");
+  const ownershipVerifier = await deploy("OwnershipCredentialVerifier");
+  const jobMarket = await deploy("JobMarket", [meurc, ownershipVerifier, 1n, 2n, SUPER_ADMIN.address]);
+  const issuer = await getIssuerPublicKey(ISSUER_KEY);
+  const assessorVerifier = await deploy("AssessorCredentialVerifier");
+  registry = await deploy("AssessorRegistry", [
+    assessorVerifier,
+    BigInt(issuer.ax),
+    BigInt(issuer.ay),
+    SUPER_ADMIN.address,
+  ]);
+
+  vi.stubEnv("CHAIN_ID", "31337");
+  vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);
+  vi.stubEnv("JOB_MARKET_ADDRESS", jobMarket);
+  vi.stubEnv("ASSESSOR_REGISTRY_ADDRESS", registry);
+  vi.stubEnv("ISSUER_EDDSA_PRIVATE_KEY", ISSUER_KEY);
+
+  await cleanup();
+  tokens.admin = await sessionToken(SUPER_ADMIN);
+  tokens.assessor = await sessionToken(ASSESSOR);
+  tokens.stranger = await sessionToken(STRANGER);
+}, 60_000);
+
+afterAll(async () => {
+  anvil?.stop();
+  await cleanup();
+  vi.unstubAllEnvs();
+});
+
+/** Applies, gets approved and returns the applicant's `register` calldata (real Groth16 proof). */
+async function approvedRegistration(account: PrivateKeyAccount, token: string) {
+  const assessorSecret = generateAssessorSecret();
+  const application = await submitAssessorApplication(token, {
+    name: "Ivan Horvat",
+    email: "ivan.horvat@example.hr",
+    phone: "+385 91 123 4567",
+    baseLocation: "Ilica 1, Zagreb",
+    categories: CATEGORIES,
+    licenceNumber: "HR-PROC-2026-0042",
+    licenceCid: "bafylicence0",
+    licenceKey: "A".repeat(43) + "=",
+    assessorCommitment: await assessorCommitment(assessorSecret),
+  });
+  await approveAssessorApplication(tokens.admin, { applicationId: application.id });
+  const credential = (await getOwnAssessorApplication(token))!.credential!;
+  const { timestamp } = await anvil.publicClient.getBlock();
+  const proof = await proveAssessorCredential({ ...credential, assessorSecret }, account.address, Number(timestamp), ARTIFACTS);
+  return {
+    nullifier: BigInt(proof.nullifier),
+    name: BigInt(proof.publicSignals[3]),
+    categories: BigInt(credential.categories),
+    expiry: BigInt(credential.expiry),
+    timestamp,
+    ...proof.calldata,
+  };
+}
+
+async function send(account: PrivateKeyAccount, functionName: "register" | "revokeAssessor", args: readonly unknown[]) {
+  const hash = await anvil.wallet(account).writeContract({
+    address: registry,
+    abi: assessorRegistryAbi,
+    functionName,
+    args,
+  } as never);
+  await anvil.publicClient.waitForTransactionReceipt({ hash });
+  return hash;
+}
+
+describe("Assessor registration sync", () => {
+  it("records a successful register receipt from AssessorRegistry only for the session address", async () => {
+    const proof = await approvedRegistration(ASSESSOR, tokens.assessor);
+    expect(await listEligibleAssessors(0)).toEqual([]);
+
+    const txHash = await send(ASSESSOR, "register", [proof]);
+    await expect(recordAssessorRegistration(tokens.stranger, txHash)).rejects.toThrow(/own registration/);
+
+    const assessor = await recordAssessorRegistration(tokens.assessor, txHash);
+    expect(assessor).toMatchObject({
+      walletAddress: ASSESSOR.address,
+      active: true,
+      registrationTxHash: txHash,
+      email: "ivan.horvat@example.hr",
+      baseLocation: "Ilica 1, Zagreb",
+    });
+    // Idempotent.
+    expect((await recordAssessorRegistration(tokens.assessor, txHash)).active).toBe(true);
+  });
+
+  it("rejects a transaction without AssessorRegistered from the configured AssessorRegistry", async () => {
+    const hash = await anvil.wallet(ASSESSOR).sendTransaction({ to: STRANGER.address, value: 1n });
+    await anvil.publicClient.waitForTransactionReceipt({ hash });
+    await expect(recordAssessorRegistration(tokens.assessor, hash)).rejects.toThrow(/AssessorRegistered/);
+  });
+
+  it("lists active Assessors eligible on chain for a category", async () => {
+    const plovilo = await listEligibleAssessors(3);
+    expect(plovilo.map((a) => a.walletAddress)).toEqual([ASSESSOR.address]);
+    expect(plovilo[0]).toMatchObject({ latitude: 45.8128, longitude: 15.9452, categories: CATEGORIES });
+    expect(await listEligibleAssessors(1)).toEqual([]);
+  });
+});
+
+describe("Assessor revocation sync", () => {
+  it("records a revokeAssessor receipt for Super Admins and drops the Assessor from the eligible list", async () => {
+    const txHash = await send(SUPER_ADMIN, "revokeAssessor", [ASSESSOR.address, "Licenca oduzeta"]);
+    await expect(recordAssessorRevocation(tokens.assessor, txHash)).rejects.toBeInstanceOf(SuperAdminRequiredError);
+
+    const revoked = await recordAssessorRevocation(tokens.admin, txHash);
+    expect(revoked).toMatchObject({ walletAddress: ASSESSOR.address, active: false, revocationReason: "Licenca oduzeta" });
+    expect(revoked.revokedAt).toBeInstanceOf(Date);
+    expect(await listEligibleAssessors(3)).toEqual([]);
+  });
+});

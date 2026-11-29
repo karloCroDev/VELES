@@ -1,5 +1,6 @@
 "use server";
 
+import type { Assessor } from "@prisma/client";
 import type { z } from "zod";
 import type { IssuedAssessorCredential } from "@/lib/assessor-credential";
 import {
@@ -7,6 +8,8 @@ import {
   getAssessorApplicationDocument,
   getOwnAssessorApplication,
   listAssessorApplications,
+  recordAssessorRegistration,
+  recordAssessorRevocation,
   rejectAssessorApplication,
   submitAssessorApplication,
   type AssessorApplicationView,
@@ -77,6 +80,24 @@ export async function getOwnAssessorApplicationAction(): Promise<
 > {
   try {
     return { ok: true, application: await getOwnAssessorApplication(await sessionToken()) };
+  } catch (err) {
+    return toActionError(err);
+  }
+}
+
+/** After the Assessor's `register` transaction is mined. */
+export async function recordAssessorRegistrationAction(txHash: string): Promise<ActionResult<{ assessor: Assessor }>> {
+  try {
+    return { ok: true, assessor: await recordAssessorRegistration(await sessionToken(), txHash) };
+  } catch (err) {
+    return toActionError(err);
+  }
+}
+
+/** Super Admin only: after the `revokeAssessor` transaction is mined. */
+export async function recordAssessorRevocationAction(txHash: string): Promise<ActionResult<{ assessor: Assessor }>> {
+  try {
+    return { ok: true, assessor: await recordAssessorRevocation(await sessionToken(), txHash) };
   } catch (err) {
     return toActionError(err);
   }

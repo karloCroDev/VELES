@@ -17,21 +17,30 @@ model Session {
 
 /// Approved Assessor: contact details for the Client after assignment, base location for the Matcher.
 model Assessor {
-  id             String   @id @default(cuid())
-  walletAddress  String   @unique
-  commitmentHash String   @unique
-  name           String
-  email          String
-  phone          String
+  id                 String    @id @default(cuid())
+  walletAddress      String    @unique
+  commitmentHash     String    @unique
+  name               String
+  email              String
+  phone              String
   /// Base location as entered by the Assessor.
-  baseLocation   String
+  baseLocation       String
   /// Geocoded base location for the Matcher's Haversine filter.
-  latitude       Float
-  longitude      Float
+  latitude           Float
+  longitude          Float
   /// Certified asset category bitmask (bit i = `ASSET_CATEGORIES[i]`).
-  categories     Int
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  categories         Int
+  /// True once an `AssessorRegistered` receipt is recorded; false again after `AssessorRevoked`.
+  active             Boolean   @default(false)
+  registrationTxHash String?
+  registeredAt       DateTime?
+  revocationTxHash   String?
+  revocationReason   String?
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([active])
 }
 
 model Job {

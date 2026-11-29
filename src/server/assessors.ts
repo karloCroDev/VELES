@@ -1,9 +1,12 @@
-import type { AssessorApplication } from "@prisma/client";
+import type { Assessor, AssessorApplication } from "@prisma/client";
+import { isAddressEqual, isHash, parseEventLogs } from "viem";
 import { z } from "zod";
 import { ASSET_CATEGORIES } from "@/components/domain";
-import { hashLicence, type IssuedAssessorCredential } from "@/lib/assessor-credential";
+import { encodeAssessorName, hashLicence, type IssuedAssessorCredential } from "@/lib/assessor-credential";
+import { assessorRegistryAbi } from "@/lib/assessor-registry";
 import { SNARK_SCALAR_FIELD } from "@/lib/ownership-credential";
 import { geocode } from "@/server/adapters/nominatim";
+import { getAssessorRegistryAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { signAssessorCredential } from "@/server/issuer-eddsa";
 import { requireSuperAdmin } from "@/server/registry";
@@ -222,4 +225,94 @@ export async function getOwnAssessorApplication(
     orderBy: { createdAt: "desc" },
   });
   return row && { ...toView(row), credential: (row.credential as IssuedAssessorCredential | null) ?? null };
+}
+
+const txHashSchema = z.string().refine((v) => isHash(v), "Invalid transaction hash") as z.ZodType<`0x${string}`>;
+
+/** The first `eventName` log the configured AssessorRegistry emitted in a successful transaction. */
+async function registryEvent<E extends "AssessorRegistered" | "AssessorRevoked">(txHash: string, eventName: E) {
+  const hash = txHashSchema.parse(txHash);
+  const registry = getAssessorRegistryAddress();
+  const receipt = await getPublicClient().getTransactionReceipt({ hash });
+  const [event] =
+    receipt.status === "success"
+      ? parseEventLogs({
+          abi: assessorRegistryAbi,
+          eventName,
+          logs: receipt.logs.filter((log) => isAddressEqual(log.address, registry)),
+        })
+      : [];
+  if (!event) {
+    throw new Error(`Transaction did not emit ${eventName} from AssessorRegistry`);
+  }
+  return { hash, event };
+}
+
+/**
+ * Verifies an `AssessorRegistry.register` receipt and marks the session address's approved
+ * Assessor active. Repeat calls are idempotent.
+ */
+export async function recordAssessorRegistration(token: string | null | undefined, txHash: string): Promise<Assessor> {
+  const session = await requireAuthSession(token);
+  const { hash, event } = await registryEvent(txHash, "AssessorRegistered");
+  if (!isAddressEqual(event.args.assessor, session.address)) {
+    throw new Error("Only the Assessor can record their own registration");
+  }
+  const assessor = await prisma.assessor.findUnique({ where: { walletAddress: session.address } });
+  const approved = await prisma.assessorApplication.count({
+    where: { walletAddress: session.address, status: "APPROVED" },
+  });
+  if (
+    !assessor ||
+    !approved ||
+    event.args.categories !== BigInt(assessor.categories) ||
+    event.args.name !== BigInt(encodeAssessorName(assessor.name))
+  ) {
+    throw new ApplicationStateError("Registration does not match an approved Assessor application");
+  }
+  return prisma.assessor.update({
+    where: { id: assessor.id },
+    data: {
+      active: true,
+      registrationTxHash: hash,
+      registeredAt: assessor.registrationTxHash === hash ? assessor.registeredAt : new Date(),
+      revocationTxHash: null,
+      revocationReason: null,
+      revokedAt: null,
+    },
+  });
+}
+
+/** Super Admin only: verifies a `revokeAssessor` receipt and stores the reason. */
+export async function recordAssessorRevocation(token: string | null | undefined, txHash: string): Promise<Assessor> {
+  await requireSuperAdmin(token);
+  const { hash, event } = await registryEvent(txHash, "AssessorRevoked");
+  return prisma.assessor.update({
+    where: { walletAddress: event.args.assessor },
+    data: { active: false, revocationTxHash: hash, revocationReason: event.args.reason, revokedAt: new Date() },
+  });
+}
+
+/**
+ * Active Assessors certified for an asset category bit index whose `AssessorRegistry.isEligible`
+ * holds on chain (also drops expired and not-yet-recorded revocations). Server-only, for the Matcher.
+ */
+export async function listEligibleAssessors(category: number): Promise<Assessor[]> {
+  const bit = z.number().int().min(0).max(ASSET_CATEGORIES.length - 1).parse(category);
+  const candidates = (
+    await prisma.assessor.findMany({ where: { active: true }, orderBy: { registeredAt: "asc" } })
+  ).filter((a) => (a.categories & (1 << bit)) !== 0);
+  const client = getPublicClient();
+  const registry = getAssessorRegistryAddress();
+  const eligible = await Promise.all(
+    candidates.map((a) =>
+      client.readContract({
+        address: registry,
+        abi: assessorRegistryAbi,
+        functionName: "isEligible",
+        args: [a.walletAddress as `0x${string}`, bit],
+      })
+    )
+  );
+  return candidates.filter((_, i) => eligible[i]);
 }
