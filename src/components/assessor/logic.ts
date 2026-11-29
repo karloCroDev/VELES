@@ -3,6 +3,7 @@
  * Kept free of React so it can be unit-tested in Vitest's node environment.
  */
 import { z } from "zod";
+import type { AssessorProof, IssuedAssessorCredential } from "@/lib/assessor-credential";
 import { ASSESSOR_CATEGORIES, type Payout } from "./data";
 
 /* ------------------------------------------------------------------ Fees */
@@ -62,6 +63,7 @@ export const APPLICATION_FIELD_LABELS = {
   phone: "telefon",
   baseAddress: "baznu adresu",
   categories: "kategorije",
+  licenceNumber: "broj licence",
   licence: "licencu",
   consent: "pristanak",
 } as const;
@@ -95,6 +97,7 @@ export const assessorApplicationSchema = z.object({
   categories: z
     .array(z.number().int().min(0).max(13))
     .min(1, "Odaberite barem jednu kategoriju za koju imate licencu."),
+  licenceNumber: z.string().trim().min(3, "Upišite broj licence. Ostaje skriven, na lanac ide samo njegov hash."),
   licence: z
     .custom<UploadedFileMeta | null>()
     .superRefine((file, ctx) => {
@@ -139,6 +142,78 @@ export function validateAssessorApplication(values: AssessorApplicationValues): 
     if (!errors[key]) errors[key] = issue.message;
   }
   return { ok: false, errors };
+}
+
+/** Server Action input for `submitAssessorApplicationAction`; the licence PDF is already encrypted and pinned. */
+export function toApplicationInput(
+  values: AssessorApplicationValues,
+  upload: { licenceCid: string; licenceKey: string; assessorCommitment: string }
+) {
+  return {
+    name: values.onChainName.trim(),
+    email: values.email.trim(),
+    phone: values.phone.trim(),
+    baseLocation: values.baseAddress.trim(),
+    categories: categoryBitmask(values.categories),
+    licenceNumber: values.licenceNumber.trim(),
+    ...upload,
+  };
+}
+
+/* ------------------------------------------------------------------ JSON backup of assessorSecret + Credential */
+
+const credentialSchema = z.object({
+  name: z.string(),
+  categories: z.number().int(),
+  expiry: z.number().int(),
+  licenceHash: z.string(),
+  assessorCommitment: z.string(),
+  issuerKey: z.object({ ax: z.string(), ay: z.string() }),
+  signature: z.object({ r8x: z.string(), r8y: z.string(), s: z.string() }),
+});
+
+/** localStorage key of the browser-held assessorSecret for a wallet. */
+export function assessorSecretStorageKey(address: string): string {
+  return `veles:assessorSecret:${address.toLowerCase()}`;
+}
+
+export interface AssessorBackup {
+  assessorSecret: string;
+  credential: IssuedAssessorCredential | null;
+}
+
+/** Before approval the file holds only the secret; afterwards it is a full `AssessorCredentialData`. */
+export function assessorBackupJson(assessorSecret: string, credential: IssuedAssessorCredential | null): string {
+  return JSON.stringify({ ...credential, assessorSecret }, null, 2);
+}
+
+export function parseAssessorBackup(text: string): AssessorBackup {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("Datoteka nije valjan JSON izvoz tajne procjenitelja.");
+  }
+  const secret = z.object({ assessorSecret: z.string().regex(/^\d{1,78}$/) }).safeParse(raw);
+  if (!secret.success) throw new Error("U datoteci nema valjanog assessorSecret.");
+  const credential = credentialSchema.safeParse(raw);
+  return { assessorSecret: secret.data.assessorSecret, credential: credential.success ? credential.data : null };
+}
+
+/** `AssessorRegistry.register` struct; `name` is public signal 3 (`nameField`). */
+export function registerArgs(
+  proof: Pick<AssessorProof, "nullifier" | "publicSignals" | "calldata">,
+  credential: Pick<IssuedAssessorCredential, "categories" | "expiry">,
+  timestamp: bigint
+) {
+  return {
+    nullifier: BigInt(proof.nullifier),
+    name: BigInt(proof.publicSignals[3]),
+    categories: BigInt(credential.categories),
+    expiry: BigInt(credential.expiry),
+    timestamp,
+    ...proof.calldata,
+  };
 }
 
 const COUNT_WORDS = ["", "Jedno", "Dva", "Tri", "Četiri", "Pet", "Šest", "Sedam"];

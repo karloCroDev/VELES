@@ -2,15 +2,20 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useAccount } from "wagmi";
 import { Button } from "@/components/ui";
 import { Callout, PageHeader, SectionCard, StatusBadge } from "@/components/domain";
+import { submitAssessorApplicationAction } from "@/server/actions/assessors";
 import { ASSESSOR_CATEGORIES } from "./data";
 import {
   ON_CHAIN_NAME_MAX,
   applicationActionHint,
   applicationErrorSummary,
+  assessorBackupJson,
+  assessorSecretStorageKey,
   describeCategories,
   formatFileSize,
+  toApplicationInput,
   validateAssessorApplication,
   type AssessorApplicationValues,
   type UploadedFileMeta,
@@ -25,15 +30,10 @@ const EMPTY: AssessorApplicationValues = {
   phone: "",
   baseAddress: "",
   categories: [],
+  licenceNumber: "",
   licence: null,
   consent: false as unknown as true,
 };
-
-function randomSecret(): string {
-  const bytes = new Uint8Array(31);
-  crypto.getRandomValues(bytes);
-  return `0x${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
 
 /**
  * Figma "Procjenitelj – Prijava" (55:2263) and its validation-error state "Prijava (greške)"
@@ -44,7 +44,10 @@ export function AssessorApplicationForm() {
   const [showErrors, setShowErrors] = React.useState(false);
   const [state, setState] = React.useState<SubmitState>("idle");
   const [secret, setSecret] = React.useState<string | null>(null);
+  const [submitError, setSubmitError] = React.useState<string | null>(null);
+  const licenceRef = React.useRef<File | null>(null);
   const alertRef = React.useRef<HTMLDivElement>(null);
+  const { address } = useAccount();
 
   const validation = validateAssessorApplication(values);
   const licenceFile = values.licence as UploadedFileMeta | null;
@@ -73,12 +76,47 @@ export function AssessorApplicationForm() {
       requestAnimationFrame(() => alertRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
       return;
     }
+    const file = licenceRef.current;
+    if (!address || !file) return setSubmitError("Spojite novčanik i prijavite se (SIWE) prije slanja.");
     setState("submitting");
-    // TODO: on-chain — derive assessorSecret + Poseidon commitment in the browser, encrypt the
-    // licence PDF client-side and send the application to a Server Action for Super Admin review.
-    await new Promise((r) => setTimeout(r, 1200));
-    setSecret(randomSecret());
-    setState("submitted");
+    setSubmitError(null);
+    try {
+      const { assessorCommitment, generateAssessorSecret } = await import("@/lib/assessor-credential");
+      // Reuse this wallet's stored secret so a retry never orphans one the user already exported.
+      const storageKey = assessorSecretStorageKey(address);
+      const assessorSecret = secret ?? localStorage.getItem(storageKey) ?? generateAssessorSecret();
+      localStorage.setItem(storageKey, assessorSecret);
+      setSecret(assessorSecret);
+
+      const { encryptJobPayload, fileToPhoto } = await import("@/lib/job-encryption");
+      // Same AES-GCM envelope as Job payloads; the licence PDF is its only attachment.
+      const encrypted = await encryptJobPayload({ description: file.name, photos: [await fileToPhoto(file)] });
+      const upload = await fetch("/api/ipfs", { method: "POST", body: encrypted.ciphertext });
+      if (!upload.ok) {
+        throw new Error(upload.status === 401 ? "Prijavite se (SIWE) prije slanja." : "Spremanje licence na IPFS nije uspjelo.");
+      }
+      const { cid } = (await upload.json()) as { cid: string };
+      const result = await submitAssessorApplicationAction(
+        toApplicationInput(values, {
+          licenceCid: cid,
+          licenceKey: encrypted.key,
+          assessorCommitment: await assessorCommitment(assessorSecret),
+        })
+      );
+      if (!result.ok) {
+        throw new Error(
+          result.status === 422
+            ? "Bazna adresa nije pronađena na karti. Upišite je u obliku Ulica i broj, grad."
+            : result.status === 409
+              ? "Već imate prijavu na čekanju."
+              : result.error
+        );
+      }
+      setState("submitted");
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : String(err));
+      setState("idle");
+    }
   };
 
   const steps: StepItem[] = [
@@ -93,7 +131,7 @@ export function AssessorApplicationForm() {
       state: submitted ? "current" : "upcoming",
     },
     { title: "Generiraj ZK dokaz", description: "Računa se u pregledniku, oko 5 sekundi.", state: "upcoming" },
-    { title: "Registracija na lancu", description: "Transakcija registerAssessor na Sepoliji.", state: "upcoming" },
+    { title: "Registracija na lancu", description: "Transakcija register na AssessorRegistry.", state: "upcoming" },
   ];
 
   const fieldsLocked = state !== "idle";
@@ -111,6 +149,11 @@ export function AssessorApplicationForm() {
       />
 
       <div ref={alertRef} className="w-full scroll-mt-20 empty:hidden" aria-live="polite">
+        {submitError ? (
+          <Callout tone="danger" title="Prijava nije poslana">
+            {submitError}
+          </Callout>
+        ) : null}
         {showErrors && !validation.ok ? (
           <Callout tone="danger" title="Prijava nije poslana">
             {applicationErrorSummary(validation.errors)}
@@ -181,6 +224,16 @@ export function AssessorApplicationForm() {
                   />
                 </div>
 
+                <TextField
+                  id="licenceNumber"
+                  label="Broj licence"
+                  placeholder="npr. HKPS-2024-0815"
+                  value={values.licenceNumber}
+                  onChange={(e) => set("licenceNumber", e.target.value)}
+                  error={errors.licenceNumber}
+                  helper="Vidi ga samo super admin. Na lanac ide samo njegov hash unutar dokaza."
+                />
+
                 <CategoryFieldset
                   selected={values.categories}
                   onToggle={toggleCategory}
@@ -195,7 +248,14 @@ export function AssessorApplicationForm() {
                     <FileRow
                       name={licenceFile.name}
                       meta={`${formatFileSize(licenceFile.size)} · šifrira se u pregledniku prije slanja`}
-                      onRemove={fieldsLocked ? undefined : () => set("licence", null)}
+                      onRemove={
+                        fieldsLocked
+                          ? undefined
+                          : () => {
+                              licenceRef.current = null;
+                              set("licence", null);
+                            }
+                      }
                     />
                   ) : (
                     <Dropzone
@@ -205,7 +265,10 @@ export function AssessorApplicationForm() {
                       error={errors.licence}
                       errorTitle={licenceFile ? `${licenceFile.name} nije učitana` : "Licenca nije učitana"}
                       disabled={fieldsLocked}
-                      onFile={(file) => set("licence", { name: file.name, size: file.size, type: file.type })}
+                      onFile={(file) => {
+                        licenceRef.current = file;
+                        set("licence", { name: file.name, size: file.size, type: file.type });
+                      }}
                     />
                   )}
                 </div>
@@ -256,13 +319,7 @@ export function AssessorApplicationForm() {
               <Button
                 variant="secondary"
                 className="w-full"
-                onClick={() =>
-                  downloadTextFile(
-                    "assessor-secret.json",
-                    JSON.stringify({ assessorSecret: secret, createdAt: new Date().toISOString() }, null, 2),
-                    "application/json"
-                  )
-                }
+                onClick={() => downloadTextFile("assessor-secret.json", assessorBackupJson(secret, null), "application/json")}
               >
                 Izvezi kao JSON
               </Button>

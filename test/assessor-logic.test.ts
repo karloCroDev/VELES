@@ -14,8 +14,13 @@ import {
   splitPayout,
   validateAssessorApplication,
   validateReportFile,
+  assessorBackupJson,
+  parseAssessorBackup,
+  registerArgs,
+  toApplicationInput,
   type AssessorApplicationValues,
 } from "@/components/assessor/logic";
+import type { IssuedAssessorCredential } from "@/lib/assessor-credential";
 import { ROLE_NAV, getActiveNavHref } from "@/components/shell/nav-config";
 
 const pdf = { name: "Licenca.pdf", size: 1_100_000, type: "application/pdf" };
@@ -26,8 +31,19 @@ const valid: AssessorApplicationValues = {
   phone: "+385 91 555 0142",
   baseAddress: "Ozaljska 93, Zagreb",
   categories: [0, 1],
+  licenceNumber: "HKPS-2024-0815",
   licence: pdf,
   consent: true,
+};
+
+const credential: IssuedAssessorCredential = {
+  name: "Ivana Horvat",
+  categories: 3,
+  expiry: 1_814_400_000,
+  licenceHash: "123",
+  assessorCommitment: "456",
+  issuerKey: { ax: "1", ay: "2" },
+  signature: { r8x: "3", r8y: "4", s: "5" },
 };
 
 describe("Assessor Credential categories", () => {
@@ -137,5 +153,57 @@ describe("Assessor offers & routing", () => {
     const items = ROLE_NAV.assessor.items;
     expect(getActiveNavHref(items, "/assessor/register")).toBe("/assessor/credential");
     expect(getActiveNavHref(items, "/assessor/jobs/1044/report")).toBe("/assessor/jobs");
+  });
+});
+
+describe("Assessor application submission", () => {
+  it("maps the form to the Server Action input with a category bitmask", () => {
+    expect(
+      toApplicationInput(valid, { licenceCid: "bafylicence", licenceKey: "k", assessorCommitment: "456" })
+    ).toEqual({
+      name: "Ivana Horvat",
+      email: "ivana.horvat@primjer.hr",
+      phone: "+385 91 555 0142",
+      baseLocation: "Ozaljska 93, Zagreb",
+      categories: 3,
+      licenceNumber: "HKPS-2024-0815",
+      licenceCid: "bafylicence",
+      licenceKey: "k",
+      assessorCommitment: "456",
+    });
+  });
+
+  it("requires the licence number", () => {
+    expect(validateAssessorApplication({ ...valid, licenceNumber: " " }).errors.licenceNumber).toMatch(/broj licence/);
+  });
+});
+
+describe("Assessor JSON backup", () => {
+  it("round-trips the secret alone before approval", () => {
+    expect(parseAssessorBackup(assessorBackupJson("789", null))).toEqual({ assessorSecret: "789", credential: null });
+  });
+
+  it("round-trips the secret and the Credential after approval", () => {
+    expect(parseAssessorBackup(assessorBackupJson("789", credential))).toEqual({ assessorSecret: "789", credential });
+  });
+
+  it("rejects files that are not a VELES backup", () => {
+    expect(() => parseAssessorBackup("not json")).toThrow(/JSON/);
+    expect(() => parseAssessorBackup(JSON.stringify({ assessorSecret: "0x1b" }))).toThrow(/assessorSecret/);
+  });
+});
+
+describe("Assessor register calldata", () => {
+  it("builds the AssessorRegistry.register struct from the proof", () => {
+    const calldata = { a: [1n, 2n], b: [[3n, 4n], [5n, 6n]], c: [7n, 8n] } as const;
+    const proof = { proof: {}, nullifier: "99", publicSignals: ["99", "1", "2", "777"], calldata };
+    expect(registerArgs(proof, credential, 1_700_000_000n)).toEqual({
+      nullifier: 99n,
+      name: 777n,
+      categories: 3n,
+      expiry: 1_814_400_000n,
+      timestamp: 1_700_000_000n,
+      ...calldata,
+    });
   });
 });

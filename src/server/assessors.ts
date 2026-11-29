@@ -316,3 +316,52 @@ export async function listEligibleAssessors(category: number): Promise<Assessor[
   );
   return candidates.filter((_, i) => eligible[i]);
 }
+
+/** Assessor as shown to Super Admins, with the `AssessorRegistry.getAssessor` record. */
+export interface AssessorView {
+  walletAddress: `0x${string}`;
+  name: string;
+  email: string;
+  categories: number;
+  active: boolean;
+  registeredAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  onChain: { active: boolean; expiry: number; completedJobs: number; disputedJobs: number; missedJobs: number };
+}
+
+/** Super Admin only: every approved Assessor, newest first, with its on-chain status. */
+export async function listAssessors(token: string | null | undefined): Promise<AssessorView[]> {
+  await requireSuperAdmin(token);
+  const rows = await prisma.assessor.findMany({ orderBy: { createdAt: "desc" } });
+  const client = getPublicClient();
+  const registry = getAssessorRegistryAddress();
+  return Promise.all(
+    rows.map(async (row) => {
+      const walletAddress = row.walletAddress as `0x${string}`;
+      const record = await client.readContract({
+        address: registry,
+        abi: assessorRegistryAbi,
+        functionName: "getAssessor",
+        args: [walletAddress],
+      });
+      return {
+        walletAddress,
+        name: row.name,
+        email: row.email,
+        categories: row.categories,
+        active: row.active,
+        registeredAt: row.registeredAt?.toISOString() ?? null,
+        revokedAt: row.revokedAt?.toISOString() ?? null,
+        revocationReason: row.revocationReason,
+        onChain: {
+          active: record.active,
+          expiry: Number(record.expiry),
+          completedJobs: Number(record.completedJobs),
+          disputedJobs: Number(record.disputedJobs),
+          missedJobs: Number(record.missedJobs),
+        },
+      };
+    })
+  );
+}

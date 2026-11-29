@@ -8,11 +8,13 @@ import {
   getAssessorApplicationDocument,
   getOwnAssessorApplication,
   listAssessorApplications,
+  listAssessors,
   recordAssessorRegistration,
   recordAssessorRevocation,
   rejectAssessorApplication,
   submitAssessorApplication,
   type AssessorApplicationView,
+  type AssessorView,
   type applicationSchema,
   type approveSchema,
   type rejectSchema,
@@ -98,6 +100,15 @@ export async function recordAssessorRegistrationAction(txHash: string): Promise<
 export async function recordAssessorRevocationAction(txHash: string): Promise<ActionResult<{ assessor: Assessor }>> {
   try {
     return { ok: true, assessor: await recordAssessorRevocation(await sessionToken(), txHash) };
+  } catch (err) {
+    return toActionError(err);
+  }
+}
+
+/** Super Admin only: Assessors with their on-chain status. */
+export async function listAssessorsAction(): Promise<ActionResult<{ assessors: AssessorView[] }>> {
+  try {
+    return { ok: true, assessors: await listAssessors(await sessionToken()) };
   } catch (err) {
     return toActionError(err);
   }
