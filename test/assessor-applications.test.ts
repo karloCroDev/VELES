@@ -176,6 +176,16 @@ describe("Super Admin reviews applications", () => {
     });
   });
 
+  it("answers an unknown application id with 404", async () => {
+    await expect(getAssessorApplicationDocument(tokens.admin, "missing-application")).rejects.toMatchObject({ status: 404 });
+    await expect(approveAssessorApplication(tokens.admin, { applicationId: "missing-application" })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(rejectAssessorApplication(tokens.admin, { applicationId: "missing-application" })).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
   it("rejects an application with a reason; the applicant sees it and may apply again", async () => {
     const own = (await getOwnAssessorApplication(tokens.applicant))!;
     const rejected = await rejectAssessorApplication(tokens.admin, { applicationId: own.id, reason: "Nečitljiva licenca" });

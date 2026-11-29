@@ -30,6 +30,15 @@ export class ApplicationStateError extends Error {
   }
 }
 
+export class ApplicationNotFoundError extends Error {
+  readonly status = 404;
+
+  constructor(message = "Assessor application not found") {
+    super(message);
+    this.name = "ApplicationNotFoundError";
+  }
+}
+
 /** All 14 asset category bits. */
 const ALL_CATEGORIES = 2 ** ASSET_CATEGORIES.length - 1;
 
@@ -128,10 +137,12 @@ export async function getAssessorApplicationDocument(
   applicationId: string
 ): Promise<{ licenceCid: string; licenceKey: string }> {
   await requireSuperAdmin(token);
-  return prisma.assessorApplication.findUniqueOrThrow({
+  const row = await prisma.assessorApplication.findUnique({
     where: { id: applicationId },
     select: { licenceCid: true, licenceKey: true },
   });
+  if (!row) throw new ApplicationNotFoundError();
+  return row;
 }
 
 const ONE_YEAR_SECONDS = 365 * 24 * 3600;
@@ -152,7 +163,8 @@ export const rejectSchema = z.object({
 });
 
 async function findPending(applicationId: string): Promise<AssessorApplication> {
-  const row = await prisma.assessorApplication.findUniqueOrThrow({ where: { id: applicationId } });
+  const row = await prisma.assessorApplication.findUnique({ where: { id: applicationId } });
+  if (!row) throw new ApplicationNotFoundError();
   if (row.status !== "PENDING") {
     throw new ApplicationStateError("Application is not pending");
   }
