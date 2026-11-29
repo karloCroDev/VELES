@@ -12,6 +12,7 @@ import { MEURC_DECIMALS } from "@/lib/meurc";
 import { syncJobStatusAction } from "@/server/actions/jobs";
 import type { listAssignedJobs } from "@/server/jobs";
 import type { AssessorOffer } from "@/lib/matcher";
+import type { AssessorReputation } from "@/server/reputation";
 import { ASSESSOR_PROFILE, COMPLETED_JOBS, COMPLETED_JOBS_TOTAL } from "./data";
 import { acceptJobErrorMessage, focusOffers, offerDeadlineLabel, splitPayout, toOfferView } from "./logic";
 import { SearchField } from "./ui";
@@ -131,9 +132,12 @@ export function OffersBoard({
   offers: allOffers,
   assigned,
   linkedJob,
+  reputation,
 }: {
   offers: AssessorOffer[];
   assigned: AssignedJob[];
+  /** On-chain `AssessorRegistry` counters; `null` when signed out. */
+  reputation: AssessorReputation | null;
   /** `?job=<id>` from the Matcher offer e-mail. */
   linkedJob?: string;
 }) {
@@ -196,7 +200,7 @@ export function OffersBoard({
         <StatTile label="Zarada ovaj mjesec" value="450 mEURC" hint="5 isplata · nakon naknade od 10%" />
         <StatTile
           label="Reputacija na lancu"
-          value={`${p.reputation.completed} · ${p.reputation.disputes} · ${p.reputation.missed}`}
+          value={reputation ? `${reputation.completedJobs} · ${reputation.disputedJobs} · ${reputation.missedJobs}` : "—"}
           hint="završeno · sporovi · propušteno"
         />
         <StatTile label="Bazna lokacija" value={p.baseCity} hint={p.baseArea} />

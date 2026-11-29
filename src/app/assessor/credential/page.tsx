@@ -6,12 +6,15 @@ import { Callout, CategoryTile, PageHeader, SectionCard, StatTile, StatusBadge }
 import { ASSESSOR_CATEGORIES, ASSESSOR_PROFILE } from "@/components/assessor/data";
 import { categoryBitmask } from "@/components/assessor/logic";
 import { DetailRow, Stepper } from "@/components/assessor/ui";
+import { getOwnAssessorReputation } from "@/server/reputation";
+import { sessionToken } from "@/server/siwe-session";
 
 export const metadata: Metadata = { title: "Moj certifikat · Procjenitelj · Veles" };
 
 /** "Moj certifikat" (no dedicated Figma frame): Credential status + links into Prijava / Registracija. */
-export default function AssessorCredentialPage() {
+export default async function AssessorCredentialPage() {
   const p = ASSESSOR_PROFILE;
+  const reputation = await getOwnAssessorReputation(await sessionToken());
   const categories = ASSESSOR_CATEGORIES.filter((c) => (p.categoryBits as readonly number[]).includes(c.bit));
 
   return (
@@ -46,7 +49,7 @@ export default function AssessorCredentialPage() {
           <StatTile label="Kategorije" value={`Bitmaska ${categoryBitmask(p.categoryBits)}`} hint={p.credentialShortCategories} />
           <StatTile
             label="Reputacija na lancu"
-            value={`${p.reputation.completed} · ${p.reputation.disputes} · ${p.reputation.missed}`}
+            value={reputation ? `${reputation.completedJobs} · ${reputation.disputedJobs} · ${reputation.missedJobs}` : "—"}
             hint="završeno · sporovi · propušteno"
           />
         </div>

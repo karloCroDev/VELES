@@ -48,7 +48,6 @@ export const ASSESSOR_PROFILE = {
   credentialShortCategories: "Osobno, teretno",
   /** Masked assessorSecret preview; the real secret lives only in the browser. */
   secretPreview: "assessorSecret · 0x1b9e…••••",
-  reputation: { completed: 24, disputes: 0, missed: 1 },
 } as const;
 
 /* ------------------------------------------------------------------ Jobs */
