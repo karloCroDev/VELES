@@ -15,7 +15,7 @@ import {
   formatEddsaEnvBlock,
   generateEddsaKeyPair,
   normalizeEddsaPrivateKeyHex,
-} from "../src/lib/eddsa-keys.ts";
+} from "../src/server/eddsa-keys.ts";
 
 function printHelp(): void {
   console.log(`Usage: pnpm keys:eddsa [options]

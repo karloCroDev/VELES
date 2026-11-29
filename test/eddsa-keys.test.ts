@@ -6,7 +6,7 @@ import {
   formatEddsaEnvBlock,
   generateEddsaKeyPair,
   generateEddsaPrivateKeyHex,
-} from "@/lib/eddsa-keys";
+} from "@/server/eddsa-keys";
 import { SNARK_SCALAR_FIELD } from "@/lib/zk";
 import { getIssuerPublicKey } from "@/server/issuer-eddsa";
 import { getRegistryPublicKey } from "@/server/registry-eddsa";

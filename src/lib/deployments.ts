@@ -1,9 +1,7 @@
 /**
  * Typed deployment manifest schema, Foundry broadcast JSON parser, `.env` formatter,
- * and manifest loader for `deployments/sepolia.json` and `deployments/anvil.json`.
+ * and address/block resolvers for `deployments/sepolia.json` and `deployments/anvil.json`.
  */
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import { getAddress, isAddress } from "viem";
 import { z } from "zod";
 
@@ -184,9 +182,10 @@ function resolveAddress(
   return manifestValue ?? null;
 }
 
-function resolveDeployBlock(
+/** Resolves a deployment block height from an env override (digits only) or a manifest value. */
+export function resolveDeployBlock(
   envValue: string | undefined,
-  manifestValue: number | undefined
+  manifestValue?: number
 ): bigint | null {
   const trimmed = envValue?.trim();
   if (trimmed && /^\d+$/.test(trimmed)) {
@@ -214,21 +213,4 @@ export function resolveDeploymentAddresses(
     jobMarket: resolveAddress(env.JOB_MARKET_ADDRESS, manifest?.contracts.jobMarket),
     deployBlock: resolveDeployBlock(env.JOB_MARKET_DEPLOY_BLOCK, manifest?.deployBlock),
   };
-}
-
-/** Loads `deployments/<network>.json` if present; returns `null` when the file does not exist. */
-export async function loadDeploymentManifest(
-  network: DeploymentNetwork,
-  rootDir = process.cwd()
-): Promise<DeploymentManifest | null> {
-  const filePath = resolve(rootDir, "deployments", `${network}.json`);
-  try {
-    const raw = await readFile(filePath, "utf8");
-    return parseDeploymentManifest(JSON.parse(raw));
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
-      return null;
-    }
-    throw error;
-  }
 }

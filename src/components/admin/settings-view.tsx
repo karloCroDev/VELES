@@ -315,34 +315,54 @@ export function SettingsView() {
   );
 
   // Transaction helpers
+  const executeAdminTx = async (params: {
+    setTx: React.Dispatch<React.SetStateAction<SectionTxState>>;
+    pendingLabel: string;
+    functionLabel: string;
+    successLabel: string;
+    simulate: () => Promise<{ request: Parameters<NonNullable<typeof walletClient>["writeContract"]>[0] }>;
+    refetch: () => Promise<unknown>;
+    onSuccess: () => void;
+  }) => {
+    if (!walletClient || !publicClient) return;
+    params.setTx({ phase: "pending", label: params.pendingLabel });
+    try {
+      const { request } = await params.simulate();
+      const hash = await walletClient.writeContract(request);
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") {
+        throw new Error(`Transakcija ${params.functionLabel} nije uspjela na lancu.`);
+      }
+      await params.refetch();
+      params.onSuccess();
+      params.setTx({ phase: "success", label: params.successLabel, hash });
+    } catch (err) {
+      params.setTx({ phase: "error", message: adminSettingsTxErrorMessage(err) });
+    }
+  };
+
   const saveCategoryPrices = async () => {
     if (!canWriteJobMarket || !walletClient || !publicClient || !jobMarket) return;
     if (!pricesAnalysis || !pricesAnalysis.canSave || pricesTx.phase === "pending") return;
 
     const categories = pricesAnalysis.changes.map((c) => c.category);
     const prices = pricesAnalysis.changes.map((c) => c.price);
-    setPricesTx({ phase: "pending", label: `setCategoryPrices (${categories.length} kat.)` });
-    try {
-      const { request } = await publicClient.simulateContract({
-        address: jobMarket,
-        abi: jobMarketAbi,
-        functionName: "setCategoryPrices",
-        args: [categories, prices],
-        account: walletClient.account,
-      });
-      const hash = await walletClient.writeContract(request);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("Transakcija setCategoryPrices nije uspjela na lancu.");
-      await jobMarketReads.refetch();
-      setPriceDrafts(null);
-      setPricesTx({
-        phase: "success",
-        label: `Cjenik je ažuriran na lancu (${categories.length} kategorija).`,
-        hash,
-      });
-    } catch (err) {
-      setPricesTx({ phase: "error", message: adminSettingsTxErrorMessage(err) });
-    }
+    await executeAdminTx({
+      setTx: setPricesTx,
+      pendingLabel: `setCategoryPrices (${categories.length} kat.)`,
+      functionLabel: "setCategoryPrices",
+      successLabel: `Cjenik je ažuriran na lancu (${categories.length} kategorija).`,
+      simulate: () =>
+        publicClient.simulateContract({
+          address: jobMarket,
+          abi: jobMarketAbi,
+          functionName: "setCategoryPrices",
+          args: [categories, prices],
+          account: walletClient.account,
+        }),
+      refetch: () => jobMarketReads.refetch(),
+      onSuccess: () => setPriceDrafts(null),
+    });
   };
 
   const saveFee = async () => {
@@ -353,28 +373,22 @@ export function SettingsView() {
     const treasury = validateTreasuryAddress(currentFeeValues.treasury);
     if (!fee.ok || !treasury.ok) return;
 
-    setFeeTx({ phase: "pending", label: "setFee" });
-    try {
-      const { request } = await publicClient.simulateContract({
-        address: jobMarket,
-        abi: jobMarketAbi,
-        functionName: "setFee",
-        args: [BigInt(fee.value), treasury.value],
-        account: walletClient.account,
-      });
-      const hash = await walletClient.writeContract(request);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("Transakcija setFee nije uspjela na lancu.");
-      await jobMarketReads.refetch();
-      setFeeDraft(null);
-      setFeeTx({
-        phase: "success",
-        label: `Naknada (${formatFeeBps(fee.value)}) i treasury adresa spremljeni su na lanac.`,
-        hash,
-      });
-    } catch (err) {
-      setFeeTx({ phase: "error", message: adminSettingsTxErrorMessage(err) });
-    }
+    await executeAdminTx({
+      setTx: setFeeTx,
+      pendingLabel: "setFee",
+      functionLabel: "setFee",
+      successLabel: `Naknada (${formatFeeBps(fee.value)}) i treasury adresa spremljeni su na lanac.`,
+      simulate: () =>
+        publicClient.simulateContract({
+          address: jobMarket,
+          abi: jobMarketAbi,
+          functionName: "setFee",
+          args: [BigInt(fee.value), treasury.value],
+          account: walletClient.account,
+        }),
+      refetch: () => jobMarketReads.refetch(),
+      onSuccess: () => setFeeDraft(null),
+    });
   };
 
   const saveWindows = async () => {
@@ -387,84 +401,66 @@ export function SettingsView() {
     const autoRelease = parseDuration(currentWindowValues.autoRelease);
     if (!wave.ok || !accept.ok || !report.ok || !autoRelease.ok) return;
 
-    setWindowsTx({ phase: "pending", label: "setWindows" });
-    try {
-      const { request } = await publicClient.simulateContract({
-        address: jobMarket,
-        abi: jobMarketAbi,
-        functionName: "setWindows",
-        args: [BigInt(wave.value), BigInt(accept.value), BigInt(report.value), BigInt(autoRelease.value)],
-        account: walletClient.account,
-      });
-      const hash = await walletClient.writeContract(request);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("Transakcija setWindows nije uspjela na lancu.");
-      await jobMarketReads.refetch();
-      setWindowsDraft(null);
-      setWindowsTx({
-        phase: "success",
-        label: "Vremenski prozori spremljeni su na lanac. Vrijede za nove poslove.",
-        hash,
-      });
-    } catch (err) {
-      setWindowsTx({ phase: "error", message: adminSettingsTxErrorMessage(err) });
-    }
+    await executeAdminTx({
+      setTx: setWindowsTx,
+      pendingLabel: "setWindows",
+      functionLabel: "setWindows",
+      successLabel: "Vremenski prozori spremljeni su na lanac. Vrijede za nove poslove.",
+      simulate: () =>
+        publicClient.simulateContract({
+          address: jobMarket,
+          abi: jobMarketAbi,
+          functionName: "setWindows",
+          args: [BigInt(wave.value), BigInt(accept.value), BigInt(report.value), BigInt(autoRelease.value)],
+          account: walletClient.account,
+        }),
+      refetch: () => jobMarketReads.refetch(),
+      onSuccess: () => setWindowsDraft(null),
+    });
   };
 
   const rotateIssuerKey = async (ax: bigint, ay: bigint) => {
     if (!canWriteAssessorRegistry || !walletClient || !publicClient || !assessorRegistry) return;
     if (issuerKeyTx.phase === "pending") return;
 
-    setIssuerKeyTx({ phase: "pending", label: "setIssuerPublicKey" });
-    try {
-      const { request } = await publicClient.simulateContract({
-        address: assessorRegistry,
-        abi: assessorRegistryAbi,
-        functionName: "setIssuerPublicKey",
-        args: [ax, ay],
-        account: walletClient.account,
-      });
-      const hash = await walletClient.writeContract(request);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("Transakcija setIssuerPublicKey nije uspjela na lancu.");
-      await assessorRegistryReads.refetch();
-      setIssuerDraft({ ax: "", ay: "" });
-      setIssuerKeyTx({
-        phase: "success",
-        label: "Javni ključ Izdavatelja (Issuer) ažuriran je na ugovoru AssessorRegistry.",
-        hash,
-      });
-    } catch (err) {
-      setIssuerKeyTx({ phase: "error", message: adminSettingsTxErrorMessage(err) });
-    }
+    await executeAdminTx({
+      setTx: setIssuerKeyTx,
+      pendingLabel: "setIssuerPublicKey",
+      functionLabel: "setIssuerPublicKey",
+      successLabel: "Javni ključ Izdavatelja (Issuer) ažuriran je na ugovoru AssessorRegistry.",
+      simulate: () =>
+        publicClient.simulateContract({
+          address: assessorRegistry,
+          abi: assessorRegistryAbi,
+          functionName: "setIssuerPublicKey",
+          args: [ax, ay],
+          account: walletClient.account,
+        }),
+      refetch: () => assessorRegistryReads.refetch(),
+      onSuccess: () => setIssuerDraft({ ax: "", ay: "" }),
+    });
   };
 
   const rotateRegistryKey = async (ax: bigint, ay: bigint) => {
     if (!canWriteJobMarket || !walletClient || !publicClient || !jobMarket) return;
     if (registryKeyTx.phase === "pending") return;
 
-    setRegistryKeyTx({ phase: "pending", label: "setRegistryPublicKey" });
-    try {
-      const { request } = await publicClient.simulateContract({
-        address: jobMarket,
-        abi: jobMarketAbi,
-        functionName: "setRegistryPublicKey",
-        args: [ax, ay],
-        account: walletClient.account,
-      });
-      const hash = await walletClient.writeContract(request);
-      const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("Transakcija setRegistryPublicKey nije uspjela na lancu.");
-      await jobMarketReads.refetch();
-      setRegistryDraft({ ax: "", ay: "" });
-      setRegistryKeyTx({
-        phase: "success",
-        label: "Javni ključ Registra ažuriran je na ugovoru JobMarket.",
-        hash,
-      });
-    } catch (err) {
-      setRegistryKeyTx({ phase: "error", message: adminSettingsTxErrorMessage(err) });
-    }
+    await executeAdminTx({
+      setTx: setRegistryKeyTx,
+      pendingLabel: "setRegistryPublicKey",
+      functionLabel: "setRegistryPublicKey",
+      successLabel: "Javni ključ Registra ažuriran je na ugovoru JobMarket.",
+      simulate: () =>
+        publicClient.simulateContract({
+          address: jobMarket,
+          abi: jobMarketAbi,
+          functionName: "setRegistryPublicKey",
+          args: [ax, ay],
+          account: walletClient.account,
+        }),
+      refetch: () => jobMarketReads.refetch(),
+      onSuccess: () => setRegistryDraft({ ax: "", ay: "" }),
+    });
   };
 
   const feeValid = Boolean(settingsAnalysis && !settingsAnalysis.errors.fee && !settingsAnalysis.errors.treasury);

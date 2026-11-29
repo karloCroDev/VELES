@@ -6,12 +6,12 @@ import { getAddress } from "viem";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   formatDeploymentEnvBlock,
-  loadDeploymentManifest,
   parseDeploymentManifest,
   parseFoundryBroadcast,
   resolveDeploymentAddresses,
   type DeploymentManifest,
 } from "@/lib/deployments";
+import { loadDeploymentManifest } from "@/server/deployments";
 
 const SAMPLE_ADDRESSES = {
   mockEurc: "0x1111111111111111111111111111111111111111",

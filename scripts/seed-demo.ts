@@ -94,13 +94,11 @@ async function main(): Promise<void> {
     { createWalletClient, formatUnits, http, isAddress },
     { privateKeyToAccount },
     { getAssessorRegistryAddress, getPublicClient },
-    { prisma },
-    { DEMO_ASSESSORS, DEMO_CLIENTS, seedDemoDataset },
+    { DEMO_ASSESSORS, DEMO_CLIENTS, disconnectDemoDb, seedDemoDataset },
   ] = await Promise.all([
     import("viem"),
     import("viem/accounts"),
     import("../src/server/chain.ts"),
-    import("../src/server/db.ts"),
     import("../src/server/demo-seed.ts"),
   ]);
 
@@ -158,7 +156,7 @@ async function main(): Promise<void> {
       console.log(`\nJSON credential backups written to: ${path.relative(ROOT_DIR, backupDir) || backupDir}`);
     }
   } finally {
-    await prisma.$disconnect();
+    await disconnectDemoDb();
   }
 }
 

@@ -4,6 +4,7 @@
  */
 import { isAddress, toHex, zeroAddress } from "viem";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
+import { SNARK_SCALAR_FIELD } from "@/lib/ownership-credential";
 import { normalizeWalletAddress } from "@/lib/web3-config";
 
 /* ------------------------------------------------------------------ Numbers & formatting */
@@ -315,9 +316,7 @@ export function analyzeCategoryPrices(
 
 /* ------------------------------------------------------------------ EdDSA public keys */
 
-/** BN254 scalar field order (matches `JobMarket.SNARK_SCALAR_FIELD` and `src/lib/zk.ts`). */
-export const SNARK_SCALAR_FIELD =
-  21888242871839275222246405745257275088548364400416034343698204186575808495617n;
+export { SNARK_SCALAR_FIELD };
 
 export interface EddsaKeyCoords {
   ax: bigint;

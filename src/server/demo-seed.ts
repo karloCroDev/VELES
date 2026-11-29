@@ -597,3 +597,8 @@ export async function cleanupDemoSeedData(params: {
     await prisma.assessor.deleteMany({ where: { walletAddress: { in: assessors } } });
   }
 }
+
+/** Closes the shared Prisma connection pool after CLI demo seeding finishes. */
+export async function disconnectDemoDb(): Promise<void> {
+  await prisma.$disconnect();
+}

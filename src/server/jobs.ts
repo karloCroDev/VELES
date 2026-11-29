@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Job } from "@prisma/client";
 import { CLIENT_JOB_STATUS, clientJobProgress, formatMeurc, type ClientJob, type ClientJobEvent } from "@/lib/client-job";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
+import { resolveDeployBlock } from "@/lib/deployments";
 import { ASSIGNED_STATUSES, JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { formatHrDate } from "@/lib/utils";
@@ -209,20 +210,15 @@ const EVENT_KINDS = {
 } as const;
 const COMPLETING = ["confirmJob", "claimAutoRelease", "resolveDispute"] as const;
 
-function parseDeployBlock(): bigint | undefined {
-  const raw = process.env.JOB_MARKET_DEPLOY_BLOCK?.trim();
-  return raw && /^\d+$/.test(raw) ? BigInt(raw) : undefined;
-}
-
 async function resolveJobEventsFromBlock(
   client: ReturnType<typeof getPublicClient>,
   postTxHash?: `0x${string}`
 ): Promise<bigint> {
-  const deployBlock = parseDeployBlock();
+  const deployBlock = resolveDeployBlock(process.env.JOB_MARKET_DEPLOY_BLOCK);
   if (postTxHash) {
     const receipt = await client.getTransactionReceipt({ hash: postTxHash }).catch(() => null);
     if (receipt?.blockNumber !== undefined) {
-      return deployBlock !== undefined && deployBlock > receipt.blockNumber ? deployBlock : receipt.blockNumber;
+      return deployBlock !== null && deployBlock > receipt.blockNumber ? deployBlock : receipt.blockNumber;
     }
   }
   return deployBlock ?? 0n;
