@@ -45,7 +45,7 @@ export async function startAnvil() {
 }
 
 /** `JobMarket.jobCount` storage slot (`forge inspect JobMarket storageLayout`). */
-const JOB_COUNT_SLOT = toHex(2, { size: 32 });
+const JOB_COUNT_SLOT = toHex(4, { size: 32 });
 
 /**
  * Starts a fresh JobMarket's jobIds at a random base. Suites run in parallel on one database keyed by
