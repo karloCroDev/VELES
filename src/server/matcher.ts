@@ -27,6 +27,12 @@ export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: numb
   return 2 * 6371 * Math.asin(Math.sqrt(a));
 }
 
+/** Drops a reopened Job's waves and invites (inside the caller's sync transaction) so the next request publishes Wave 1. */
+export async function resetJobWaves(tx: Prisma.TransactionClient, onChainJobId: number) {
+  await tx.jobWave.deleteMany({ where: { onChainJobId } });
+  await tx.jobInvite.deleteMany({ where: { onChainJobId } });
+}
+
 function waveWindowMs(): number {
   return Number(process.env.MATCHER_WAVE_WINDOW_SECONDS || 60) * 1000;
 }

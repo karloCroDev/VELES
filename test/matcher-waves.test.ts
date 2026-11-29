@@ -390,4 +390,18 @@ describe("Reopened Job", () => {
     // The reopened Wave 1 window holds: no immediate Wave 2.
     expect(await advanceJobWaves(jobId, later(30))).toMatchObject({ wave: 1, published: false });
   });
+
+  it("restarts at Wave 1 for a legacy row without acceptDeadline that missed the assignment", async () => {
+    const jobId = await postJob();
+    await advanceJobWaves(jobId, later(61));
+    await advanceJobWaves(jobId, later(122));
+    await send(FAR.account, { address: jobMarket, abi: jobMarketAbi, functionName: "acceptJob", args: [BigInt(jobId), []] });
+    await anvil.publicClient.request({ method: "evm_increaseTime", params: [REPORT_WINDOW_SECONDS + 1] } as never);
+    await send(CLIENT, { address: jobMarket, abi: jobMarketAbi, functionName: "reclaimMissed", args: [BigInt(jobId), true] });
+    // A row from before `acceptDeadline` was mirrored, never synced after acceptJob.
+    await prisma.job.update({ where: { onChainJobId: jobId }, data: { acceptDeadline: null, assessorAddress: null } });
+
+    expect(await advanceJobWaves(jobId)).toMatchObject({ wave: 1, published: true, status: "OPEN" });
+    expect((await onChainJob(jobId)).inviteRoot).toBe(rootOf(jobId, [NEAR]));
+  });
 });

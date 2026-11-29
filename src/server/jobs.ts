@@ -9,14 +9,14 @@ import {
   type JobStatus as ClientJobStatus,
 } from "@/components/client/data";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
-import { JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
+import { ASSIGNED_STATUSES, JOB_STATUSES, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import { formatHrDate } from "@/lib/utils";
 import { geocode } from "@/server/adapters/nominatim";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { JobAccessDeniedError, JobNotFoundError } from "@/server/job-access";
-import { advanceJobWaves } from "@/server/matcher";
+import { advanceJobWaves, resetJobWaves } from "@/server/matcher";
 import { requireAuthSession } from "@/server/siwe-session";
 
 /** Encrypted description + photos (10 × 10 MB JPG/PNG, base64-inflated) must fit. */
@@ -34,6 +34,20 @@ export const recordSchema = z.object({
 
 export const disputeReasonSchema = z.string().trim().min(3).max(2000);
 
+/** `JobMarket` logs of one event in a successful receipt; a reverted receipt yields none. */
+async function jobMarketReceiptEvents<E extends "JobPosted" | "ReportSubmitted">(hash: `0x${string}`, eventName: E) {
+  const receipt = await getPublicClient().getTransactionReceipt({ hash });
+  const jobMarket = getJobMarketAddress();
+  return {
+    reverted: receipt.status !== "success",
+    events: parseEventLogs({
+      abi: jobMarketAbi,
+      eventName,
+      logs: receipt.status === "success" ? receipt.logs.filter((log) => isAddressEqual(log.address, jobMarket)) : [],
+    }),
+  };
+}
+
 /**
  * Verifies a `postJob` receipt on chain and stores the off-chain Job data (location, AES key)
  * bound to the on-chain jobId. Only the Job's Client may record it; repeat calls keep the first key.
@@ -44,17 +58,11 @@ export async function recordPostedJob(
 ): Promise<{ onChainJobId: number; status: string; price: string }> {
   const session = await requireAuthSession(token);
   const { txHash, location, descriptionKey } = recordSchema.parse(input);
-  const jobMarket = getJobMarketAddress();
-
-  const receipt = await getPublicClient().getTransactionReceipt({ hash: txHash });
-  if (receipt.status !== "success") {
+  const { reverted, events } = await jobMarketReceiptEvents(txHash, "JobPosted");
+  if (reverted) {
     throw new Error("postJob transaction reverted");
   }
-  const [posted] = parseEventLogs({
-    abi: jobMarketAbi,
-    eventName: "JobPosted",
-    logs: receipt.logs.filter((log) => isAddressEqual(log.address, jobMarket)),
-  });
+  const [posted] = events;
   if (!posted) {
     throw new Error("Transaction did not emit JobPosted from JobMarket");
   }
@@ -90,6 +98,7 @@ export async function recordPostedJob(
 /**
  * Reads the Job from JobMarket and mirrors its status and assigned Assessor into PostgreSQL
  * (covers `cancelJob`, `acceptJob` and `expireJob` receipts without trusting the caller).
+ * A reopened Job (`reclaimMissed(jobId, true)`) also resets its Matcher waves.
  */
 export async function readAndSyncJob(onChainJobId: number) {
   const job = await getPublicClient().readContract({
@@ -105,21 +114,25 @@ export async function readAndSyncJob(onChainJobId: number) {
   const data = { status, assessorAddress, acceptDeadline: job.acceptDeadline };
   await prisma.$transaction(async (tx) => {
     // Open again after an assignment or with a new deadline: `reclaimMissed(jobId, true)`. The
-    // conditional update lets one request win; it drops the old waves so the Matcher restarts at Wave 1.
+    // conditional update lets one request win; the Matcher then restarts at Wave 1. A legacy row
+    // without a mirrored acceptDeadline counts as changed (`not` never matches NULL).
     const reopened =
       status === "OPEN" &&
       (
         await tx.job.updateMany({
           where: {
             onChainJobId,
-            OR: [{ assessorAddress: { not: null } }, { acceptDeadline: { not: job.acceptDeadline } }],
+            OR: [
+              { assessorAddress: { not: null } },
+              { acceptDeadline: null },
+              { acceptDeadline: { not: job.acceptDeadline } },
+            ],
           },
           data,
         })
       ).count > 0;
     if (reopened) {
-      await tx.jobWave.deleteMany({ where: { onChainJobId } });
-      await tx.jobInvite.deleteMany({ where: { onChainJobId } });
+      await resetJobWaves(tx, onChainJobId);
     } else {
       await tx.job.updateMany({ where: { onChainJobId }, data });
     }
@@ -141,14 +154,9 @@ export async function recordSubmittedReport(
   const { address } = await requireAuthSession(token);
   const hash = txHashSchema.parse(txHash);
   const key = aesKeySchema.parse(reportKey);
-  const jobMarket = getJobMarketAddress();
-
-  const receipt = await getPublicClient().getTransactionReceipt({ hash });
-  const submitted = parseEventLogs({
-    abi: jobMarketAbi,
-    eventName: "ReportSubmitted",
-    logs: receipt.status === "success" ? receipt.logs.filter((log) => isAddressEqual(log.address, jobMarket)) : [],
-  }).find((log) => log.args.jobId === BigInt(onChainJobId));
+  const submitted = (await jobMarketReceiptEvents(hash, "ReportSubmitted")).events.find(
+    (log) => log.args.jobId === BigInt(onChainJobId)
+  );
   if (!submitted) {
     throw new Error("Transaction did not emit ReportSubmitted for this Job from JobMarket");
   }
@@ -321,7 +329,7 @@ export async function findClientJob(token: string | null | undefined, jobId: str
 export async function listAssignedJobs(token: string | null | undefined) {
   const { address } = await requireAuthSession(token);
   return prisma.job.findMany({
-    where: { assessorAddress: address, status: { in: ["ASSIGNED", "REPORT_SUBMITTED"] } },
+    where: { assessorAddress: address, status: { in: [...ASSIGNED_STATUSES] } },
     select: { onChainJobId: true, category: true, publicSummary: true, price: true, status: true },
     orderBy: { updatedAt: "desc" },
   });
