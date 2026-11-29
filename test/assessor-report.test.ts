@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { escrowPayout, reportPhase, reportTxErrorMessage } from "@/components/assessor/logic";
+import { keccak256 } from "viem";
+import { decryptReportPdf } from "@/components/admin/report";
+import { encryptReportFile, escrowPayout, reportPhase, reportTxErrorMessage } from "@/components/assessor/logic";
 
 describe("Assessment Report phase", () => {
   const assigned = { status: "ASSIGNED" as const, reportDeadline: 1_000, reportSubmittedAt: 0 };
@@ -51,5 +53,15 @@ describe("submitReport / claimAutoRelease reverts", () => {
 
   it("passes other errors through", () => {
     expect(reportTxErrorMessage(new Error("User rejected the request."))).toBe("User rejected the request.");
+  });
+});
+
+describe("Assessment Report encryption", () => {
+  it("seals the PDF so the Client and Super Admin decryptor returns the same bytes", async () => {
+    const bytes = new TextEncoder().encode("%PDF-1.7 izvjestaj");
+    // No MIME type: browsers can leave it empty for a ".pdf" file.
+    const encrypted = await encryptReportFile(new File([bytes], "Izvjestaj.pdf", { type: "" }));
+    expect(encrypted.reportHash).toBe(keccak256(encrypted.ciphertext));
+    expect(await decryptReportPdf(encrypted.ciphertext, encrypted.key)).toEqual(bytes);
   });
 });

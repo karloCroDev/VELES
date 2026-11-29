@@ -8,6 +8,7 @@ import { Callout, SectionCard } from "@/components/domain";
 import { getConfiguredJobMarketAddress, jobMarketAbi, type JobStatus } from "@/lib/job-market";
 import { recordSubmittedReportAction, syncJobStatusAction } from "@/server/actions/jobs";
 import {
+  encryptReportFile,
   formatCountdown,
   formatFileSize,
   reportPhase,
@@ -114,11 +115,7 @@ export function ReportSubmissionCard({ job }: { job: ReportJob }) {
     try {
       const { walletClient, publicClient, jobMarket } = wallet();
       setState("encrypting");
-      // Same AES-256-GCM helper as the damage description; reportHash = keccak256 of the ciphertext.
-      const { encryptJobPayload, fileToPhoto } = await import("@/lib/job-encryption");
-      // Typed application/pdf so the Client / Super Admin `decryptReportPdf` finds it (a ".pdf" may have no MIME type).
-      const pdf = { ...(await fileToPhoto(file)), type: "application/pdf" };
-      const encrypted = await encryptJobPayload({ description: file.name, photos: [pdf] });
+      const encrypted = await encryptReportFile(file);
       const upload = await fetch("/api/ipfs", { method: "POST", body: encrypted.ciphertext });
       if (!upload.ok) {
         throw new Error(upload.status === 401 ? "Prijavite se (SIWE) prije predaje." : "Spremanje na IPFS nije uspjelo.");
@@ -130,7 +127,7 @@ export function ReportSubmissionCard({ job }: { job: ReportJob }) {
         address: jobMarket,
         abi: jobMarketAbi,
         functionName: "submitReport",
-        args: [BigInt(job.onChainJobId), encrypted.descriptionHash, cid],
+        args: [BigInt(job.onChainJobId), encrypted.reportHash, cid],
         account: walletClient.account,
       });
       const hash = await walletClient.writeContract(request);

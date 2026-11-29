@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import type { AssessorProof, IssuedAssessorCredential } from "@/lib/assessor-credential";
 import { AUTO_RELEASE_WINDOW_SECONDS, PLATFORM_FEE_PERCENT, type JobStatus } from "@/lib/job-market";
+import { encryptJobPayload, fileToPhoto } from "@/lib/job-encryption";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import type { AssessorOffer } from "@/lib/matcher";
 import { ASSESSOR_CATEGORIES, type Payout } from "./data";
@@ -271,6 +272,16 @@ export function validateReportFile(file: UploadedFileMeta | null): string | null
   if (!isPdf(file)) return "Podržan je samo PDF. Spremite izvještaj kao PDF i učitajte ga ponovno.";
   if (file.size > REPORT_MAX_BYTES) return "Datoteka je veća od 20 MB. Smanjite je i učitajte ponovno.";
   return null;
+}
+
+/**
+ * Seals the report PDF with the Job description helper (AES-256-GCM); `reportHash` = keccak256 of the
+ * ciphertext. Typed application/pdf so `decryptReportPdf` finds it even when the browser gave no MIME type.
+ */
+export async function encryptReportFile(file: File) {
+  const pdf = { ...(await fileToPhoto(file)), type: "application/pdf" };
+  const { ciphertext, key, descriptionHash } = await encryptJobPayload({ description: file.name, photos: [pdf] });
+  return { ciphertext, key, reportHash: descriptionHash };
 }
 
 /** 3.2 MB → "3,2 MB" (Croatian decimal comma). */
