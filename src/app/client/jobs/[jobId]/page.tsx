@@ -2,19 +2,22 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
 import { MaterialIcon } from "@/components/ui";
-import { SectionCard, StatusBadge } from "@/components/domain";
+import { Callout, SectionCard, StatusBadge } from "@/components/domain";
 import { PageContent, TopBar } from "@/components/shell";
 import {
   CancelJobButton,
   CopyJobLinkButton,
   ExpireJobButton,
   LiveWaveIndicator,
+  ReclaimMissedActions,
   ReportDecision,
+  ReportDownload,
 } from "@/components/client/job-detail-actions";
-import { formatMeurc, splitEscrow, toJobAssessor, type ClientJob } from "@/components/client/data";
+import { PLATFORM_FEE_BPS, escrowNote, formatMeurc, splitEscrow, toJobAssessor, type ClientJob } from "@/components/client/data";
 import { DetailRow, Divider, PhotoThumb, Stepper, TxLink } from "@/components/client/parts";
 import { getAssignedAssessorContact } from "@/server/job-access";
 import { findClientJob } from "@/server/jobs";
+import { formatReputation, getAssessorReputation } from "@/server/reputation";
 import { AuthUnauthorizedError, sessionToken } from "@/server/siwe-session";
 
 type Params = Promise<{ jobId: string }>;
@@ -32,7 +35,9 @@ const loadJob = cache(async (jobId: string): Promise<ClientJob | null> => {
   if (!job || job.status === "Otvoren") return job;
   // 403 when no Assessor ever accepted (cancelled or expired Job).
   const contact = await getAssignedAssessorContact(token, Number(jobId)).catch(() => null);
-  return contact ? { ...job, assessor: toJobAssessor(contact) } : job;
+  if (!contact) return job;
+  const reputation = await getAssessorReputation(contact.walletAddress).then(formatReputation, () => undefined);
+  return { ...job, assessor: { ...toJobAssessor(contact), reputation } };
 });
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
@@ -53,7 +58,7 @@ function TransactionsCard({ job }: { job: ClientJob }) {
     <SectionCard title="Transakcije">
       <ul className="flex w-full flex-col gap-4">
         {job.transactions.map((tx) => (
-          <li key={tx.method} className="flex w-full items-start gap-2">
+          <li key={tx.txHash} className="flex w-full items-start gap-2">
             <span className="min-w-0 flex-1 type-body-xs text-body">{tx.method}</span>
             <TxLink hash={tx.txHash} />
           </li>
@@ -68,13 +73,7 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
   const job = await loadJob(jobId);
   if (!job) notFound();
 
-  const { assessor: assessorPayout } = splitEscrow(job.escrowMeurc);
-  const escrowNote =
-    job.status === "Završen"
-      ? `${formatMeurc(assessorPayout)} isplaćeno`
-      : job.status === "Istekao" || job.status === "Otkazan"
-        ? `${formatMeurc(job.escrowMeurc)} vraćeno`
-        : `${formatMeurc(job.escrowMeurc)} u escrowu`;
+  const { assessor: assessorPayout } = splitEscrow(job.escrowMeurc, job.feeBps ?? PLATFORM_FEE_BPS);
 
   return (
     <>
@@ -91,7 +90,7 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
             <StatusBadge label={job.status} />
           </div>
           <p className="type-body-xs text-body">
-            Objavljeno {job.postedAt} · {job.location} · {escrowNote}
+            Objavljeno {job.postedAt} · {job.location} · {escrowNote(job)}
           </p>
         </div>
 
@@ -110,12 +109,18 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
                   </div>
                   <TxLink hash={job.report.txHash} />
                 </div>
-                {job.status === "Izvještaj predan" && job.report.hoursToDecide !== undefined ? (
+                <ReportDownload jobId={job.id} fileName={job.report.fileName} />
+                {job.status === "Izvještaj predan" && job.report.submittedAt ? (
                   <ReportDecision
                     jobId={job.id}
-                    hoursToDecide={job.report.hoursToDecide}
+                    submittedAt={job.report.submittedAt}
                     payoutLabel={formatMeurc(assessorPayout)}
                   />
+                ) : null}
+                {job.status === "U sporu" ? (
+                  <Callout tone="danger" title="Spor je otvoren">
+                    Super admin pregledava izvještaj i vaš razlog. Iznos ostaje u escrowu do odluke.
+                  </Callout>
                 ) : null}
               </SectionCard>
             ) : null}
@@ -161,6 +166,13 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
                     <DetailRow label="Reputacija na lancu" value={job.assessor.reputation} />
                   ) : null}
                 </dl>
+                {job.status === "Dodijeljen" && job.reportDeadline ? (
+                  <ReclaimMissedActions
+                    jobId={job.id}
+                    reportDeadline={job.reportDeadline}
+                    escrowLabel={formatMeurc(job.escrowMeurc)}
+                  />
+                ) : null}
               </SectionCard>
             ) : (
               <SectionCard title="Procjenitelj" description="Kontakt postaje vidljiv kad procjenitelj prihvati posao.">

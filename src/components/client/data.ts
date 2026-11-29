@@ -4,78 +4,15 @@
  * TODO(backend): replace these fixtures with Prisma/on-chain reads once the Job,
  * Credential and Assessment Report APIs exist. Shapes follow GLOSSARY.md naming.
  */
+import { AUTO_RELEASE_WINDOW_SECONDS } from "@/lib/job-market";
 import type { OwnershipCredentialData } from "@/lib/ownership-credential";
 
-export type JobStatus =
-  | "Otvoren"
-  | "Dodijeljen"
-  | "Izvještaj predan"
-  | "Završen"
-  | "U sporu"
-  | "Otkazan"
-  | "Istekao";
+import { formatMeurc, type ClientJob, type JobAssessor, type JobStatus } from "@/lib/client-job";
+
+export * from "@/lib/client-job";
 
 /** Client-side Job grouping used by the "Moji poslovi" tabs and group titles. */
 export type ClientJobGroup = "action" | "active" | "finished";
-
-export type StepState = "done" | "current" | "upcoming";
-
-export interface TimelineStep {
-  title: string;
-  description: string;
-  state: StepState;
-}
-
-export interface JobTransaction {
-  /** JobMarket contract function name. */
-  method: "postJob" | "acceptJob" | "submitReport" | "confirmReport" | "refundJob";
-  txHash: `0x${string}`;
-}
-
-export interface JobAssessor {
-  name: string;
-  initials: string;
-  qualification: string;
-  email: string;
-  phone: string;
-  reputation?: string;
-}
-
-export interface AssessmentReportFile {
-  fileName: string;
-  meta: string;
-  txHash: `0x${string}`;
-  /** Hours left for the Client to confirm or open a dispute (72 h window). */
-  hoursToDecide?: number;
-}
-
-export interface ClientJob {
-  id: string;
-  categoryLabel: string;
-  icon: string;
-  city: string;
-  status: JobStatus;
-  /** Public damage summary shown to every Assessor. */
-  publicSummary: string;
-  /** Private description, visible to the assigned Assessor only. */
-  detailedDescription: string;
-  /** Short summary used by the Job Card. */
-  cardSummary: string;
-  cardMeta: string;
-  cardAction: string;
-  escrowMeurc: number;
-  postedAt: string;
-  location: string;
-  photoCount: number;
-  assessor?: JobAssessor;
-  report?: AssessmentReportFile;
-  /** Latest published Matcher wave (0 = none yet). */
-  wave?: number;
-  /** `JobMarket` accept deadline (unix seconds); `expireJob` is allowed from then on. */
-  acceptDeadline?: number;
-  timeline: TimelineStep[];
-  transactions: JobTransaction[];
-}
 
 export type CredentialStatus = "Valjan" | "Ističe uskoro" | "Istekao";
 
@@ -293,7 +230,7 @@ export const CLIENT_JOBS: ClientJob[] = [
       { method: "postJob", txHash: "0x0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d" },
       { method: "acceptJob", txHash: "0x1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e" },
       { method: "submitReport", txHash: "0xe1d2c3b4a5968778695a4b3c2d1e0f9a8b7c6d5e" },
-      { method: "confirmReport", txHash: "0x2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f" },
+      { method: "confirmJob", txHash: "0x2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f" },
     ],
   },
   {
@@ -321,7 +258,7 @@ export const CLIENT_JOBS: ClientJob[] = [
     ],
     transactions: [
       { method: "postJob", txHash: "0x5f60718293a4b5c6d7e8f90a1b2c3d4e5f607182" },
-      { method: "refundJob", txHash: "0x60718293a4b5c6d7e8f90a1b2c3d4e5f60718293" },
+      { method: "expireJob", txHash: "0x60718293a4b5c6d7e8f90a1b2c3d4e5f60718293" },
     ],
   },
 ];
@@ -391,19 +328,6 @@ export const CLIENT_JOB_STATS = {
 
 /* ------------------------------------------------------------------ Escrow split */
 
-/** Platform fee taken from every Job escrow on payout (10 %). */
-export const PLATFORM_FEE_BPS = 1_000;
-
-/** Split a Job's escrowed mEURC into the Assessor payout and the platform fee. */
-export function splitEscrow(escrowMeurc: number): { assessor: number; fee: number } {
-  const fee = Math.round((escrowMeurc * PLATFORM_FEE_BPS) / 10_000 * 1e6) / 1e6;
-  return { assessor: Math.round((escrowMeurc - fee) * 1e6) / 1e6, fee };
-}
-
-/** Croatian number formatting for mEURC amounts ("1.240 mEURC"). */
-export function formatMeurc(amount: number): string {
-  return `${new Intl.NumberFormat("hr-HR", { maximumFractionDigits: 2 }).format(amount)} mEURC`;
-}
 
 export function shortHash(hash: string): string {
   return hash.length > 12 ? `${hash.slice(0, 6)}…${hash.slice(-4)}` : hash;
@@ -429,8 +353,31 @@ export function matchingProgress(wave: number): { current: 1 | 2 | 3; note: stri
 }
 
 /** `JobMarket.expireJob` reverts with `AcceptWindowOpen` while `now < acceptDeadline` (unix seconds). */
-export function acceptWindowState(acceptDeadline: number, nowSeconds: number) {
-  return { expirable: nowSeconds >= acceptDeadline, secondsLeft: Math.max(0, acceptDeadline - nowSeconds) };
+export function deadlineState(deadline: number, nowSeconds: number) {
+  return { passed: nowSeconds >= deadline, secondsLeft: Math.max(0, deadline - nowSeconds) };
+}
+
+/** `confirmJob`/`openDispute` window: open while `now < reportSubmittedAt + AUTO_RELEASE_WINDOW`, then auto-release. */
+export function reportDecisionWindow(reportSubmittedAt: number, nowSeconds: number) {
+  const { passed, secondsLeft } = deadlineState(reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS, nowSeconds);
+  return { open: !passed, secondsLeft };
+}
+
+/** `JobMarket.reclaimMissed` reverts with `ReportWindowOpen` while `now < reportDeadline`. */
+export function reclaimMissedState(reportDeadline: number, nowSeconds: number) {
+  const { passed, secondsLeft } = deadlineState(reportDeadline, nowSeconds);
+  return { reclaimable: passed, secondsLeft };
+}
+
+/** Header line next to the Job status: what happened to the escrow. */
+export function escrowNote(job: Pick<ClientJob, "status" | "escrowMeurc" | "settlement">): string {
+  if (job.settlement) {
+    const { assessorPayout, clientRefund } = job.settlement;
+    const paid = `${formatMeurc(assessorPayout)} isplaćeno`;
+    return clientRefund > 0 ? `${paid} · ${formatMeurc(clientRefund)} vraćeno vama` : paid;
+  }
+  if (job.status === "Otkazan" || job.status === "Istekao") return `${formatMeurc(job.escrowMeurc)} vraćeno`;
+  return `${formatMeurc(job.escrowMeurc)} u escrowu`;
 }
 
 /** Procjenitelj card data from `getAssignedAssessorContactAction`. */

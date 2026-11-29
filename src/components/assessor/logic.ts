@@ -6,7 +6,8 @@ import { formatUnits } from "viem";
 import { z } from "zod";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import type { AssessorProof, IssuedAssessorCredential } from "@/lib/assessor-credential";
-import { PLATFORM_FEE_PERCENT } from "@/lib/job-market";
+import { AUTO_RELEASE_WINDOW_SECONDS, PLATFORM_FEE_PERCENT, type JobStatus } from "@/lib/job-market";
+import { encryptJobPayload, fileToPhoto } from "@/lib/job-encryption";
 import { MEURC_DECIMALS } from "@/lib/meurc";
 import type { AssessorOffer } from "@/lib/matcher";
 import { ASSESSOR_CATEGORIES, type Payout } from "./data";
@@ -18,6 +19,14 @@ export { PLATFORM_FEE_PERCENT };
 export function splitPayout(grossMeurc: number) {
   const fee = Math.round((grossMeurc * PLATFORM_FEE_PERCENT) / 100);
   return { gross: grossMeurc, fee, net: grossMeurc - fee };
+}
+
+/** On-chain split of an escrowed price (mEURC base units): fee = price × feeBps / 10 000 floored, as `JobMarket._complete`. */
+export function escrowPayout(price: string, feeBps: number) {
+  const gross = BigInt(price);
+  const fee = (gross * BigInt(feeBps)) / 10_000n;
+  const toMeurc = (units: bigint) => Number(formatUnits(units, MEURC_DECIMALS));
+  return { gross: toMeurc(gross), fee: toMeurc(fee), net: toMeurc(gross - fee) };
 }
 
 /** Croatian display of whole mEURC amounts, e.g. 1200 → "1.200 mEURC". */
@@ -265,11 +274,45 @@ export function validateReportFile(file: UploadedFileMeta | null): string | null
   return null;
 }
 
+/**
+ * Seals the report PDF with the Job description helper (AES-256-GCM); `reportHash` = keccak256 of the
+ * ciphertext. Typed application/pdf so `decryptReportPdf` finds it even when the browser gave no MIME type.
+ */
+export async function encryptReportFile(file: File) {
+  const pdf = { ...(await fileToPhoto(file)), type: "application/pdf" };
+  const { ciphertext, key, descriptionHash } = await encryptJobPayload({ description: file.name, photos: [pdf] });
+  return { ciphertext, key, reportHash: descriptionHash };
+}
+
 /** 3.2 MB → "3,2 MB" (Croatian decimal comma). */
 export function formatFileSize(bytes: number): string {
   const mb = bytes / (1024 * 1024);
   if (mb >= 0.1) return `${mb.toLocaleString("hr-HR", { maximumFractionDigits: 1 })} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} kB`;
+}
+
+export type ReportPhase = "submit" | "missed" | "awaitingClient" | "claimable" | "completed" | "disputed" | "closed";
+
+/**
+ * Where the Assessor stands on the report page (unix seconds). Mirrors JobMarket: the
+ * `reportDeadline` second is closed for `submitReport`, and `claimAutoRelease` opens at
+ * `reportSubmittedAt + AUTO_RELEASE_WINDOW`.
+ */
+export function reportPhase(
+  job: { status: JobStatus; reportDeadline: number; reportSubmittedAt: number },
+  nowSeconds: number
+): { phase: ReportPhase; secondsLeft: number } {
+  if (job.status === "ASSIGNED") {
+    const left = job.reportDeadline - nowSeconds;
+    return left > 0 ? { phase: "submit", secondsLeft: left } : { phase: "missed", secondsLeft: 0 };
+  }
+  if (job.status === "REPORT_SUBMITTED") {
+    const left = job.reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS - nowSeconds;
+    return left > 0 ? { phase: "awaitingClient", secondsLeft: left } : { phase: "claimable", secondsLeft: 0 };
+  }
+  if (job.status === "COMPLETED") return { phase: "completed", secondsLeft: 0 };
+  if (job.status === "DISPUTED") return { phase: "disputed", secondsLeft: 0 };
+  return { phase: "closed", secondsLeft: 0 };
 }
 
 /* ------------------------------------------------------------------ Earnings */
@@ -357,6 +400,21 @@ export function acceptJobErrorMessage(err: unknown): { takenByOther: boolean; me
   const text = err instanceof Error ? err.message : String(err);
   const name = Object.keys(ACCEPT_JOB_REVERTS).find((n) => text.includes(n));
   return { takenByOther: name === "JobNotOpen", message: name ? ACCEPT_JOB_REVERTS[name] : text };
+}
+
+const REPORT_TX_REVERTS: Record<string, string> = {
+  ReportWindowClosed: "Rok za predaju izvještaja je istekao.",
+  JobNotAssigned: "Posao više nije dodijeljen, izvještaj se ne može predati.",
+  NotJobAssessor: "Ovaj posao nije dodijeljen vašem novčaniku.",
+  ReportNotSubmitted: "Izvještaj nije predan ili je posao već zatvoren.",
+  AutoReleaseWindowOpen: "Klijent još može potvrditi ili otvoriti spor. Pokušajte nakon isteka roka.",
+};
+
+/** Maps a decoded `submitReport` / `claimAutoRelease` revert (by error name in the viem message) to Croatian copy. */
+export function reportTxErrorMessage(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  const name = Object.keys(REPORT_TX_REVERTS).find((n) => text.includes(n));
+  return name ? REPORT_TX_REVERTS[name] : text;
 }
 
 /** E-mail link `?job=<id>`: that offer goes first; `missing` names it when it is no longer offered. */

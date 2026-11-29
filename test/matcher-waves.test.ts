@@ -13,7 +13,7 @@ import { getIssuerPublicKey, signAssessorCredential } from "@/server/issuer-edds
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
 import { assessorCommitment, generateAssessorSecret, hashLicence, proveAssessorCredential } from "@/lib/assessor-credential";
 import { assessorRegistryAbi } from "@/lib/assessor-registry";
-import { ACCEPT_WINDOW_SECONDS, jobMarketAbi } from "@/lib/job-market";
+import { ACCEPT_WINDOW_SECONDS, REPORT_WINDOW_SECONDS, jobMarketAbi } from "@/lib/job-market";
 import { mockEurcAbi } from "@/lib/meurc";
 import { foundryArtifact, offsetJobIds, startAnvil } from "./helpers/anvil";
 
@@ -207,11 +207,16 @@ beforeAll(async () => {
     BigInt(registryKey.ax),
     BigInt(registryKey.ay),
     SUPER_ADMIN.address,
+    SUPER_ADMIN.address,
   ]);
   await offsetJobIds(anvil, jobMarket);
   const { abi } = foundryArtifact("JobMarket");
   const matcherRole = await anvil.publicClient.readContract({ address: jobMarket, abi: jobMarketAbi, functionName: "MATCHER" });
   await send(SUPER_ADMIN, { address: jobMarket, abi, functionName: "grantRole", args: [matcherRole, MATCHER.address] });
+  // `reclaimMissed` records the missed Job on the AssessorRegistry.
+  const registryAbi = foundryArtifact("AssessorRegistry").abi;
+  const jobMarketRole = await anvil.publicClient.readContract({ address: registry, abi: registryAbi, functionName: "JOB_MARKET" });
+  await send(SUPER_ADMIN, { address: registry, abi: registryAbi, functionName: "grantRole", args: [jobMarketRole, jobMarket] });
   for (const account of [CLIENT, MATCHER]) {
     await anvil.publicClient.request({ method: "anvil_setBalance" as never, params: [account.address, "0x56BC75E2D63100000"] as never });
   }
@@ -357,5 +362,46 @@ describe("Request-driven wave advancement", () => {
 
     await send(late.account, { address: jobMarket, abi: jobMarketAbi, functionName: "acceptJob", args: [BigInt(jobId), offer!.proof] });
     expect((await onChainJob(jobId)).assessor).toBe(late.account.address);
+  });
+});
+
+// Last: it moves Anvil time past the report window.
+describe("Reopened Job", () => {
+  it("restarts the Matcher at Wave 1 after reclaimMissed(jobId, true)", async () => {
+    const jobId = await postJob();
+    await advanceJobWaves(jobId, later(61));
+    await advanceJobWaves(jobId, later(122)); // Wave 3: open to all
+    await send(FAR.account, { address: jobMarket, abi: jobMarketAbi, functionName: "acceptJob", args: [BigInt(jobId), []] });
+    expect(await advanceJobWaves(jobId)).toMatchObject({ status: "ASSIGNED", published: false });
+
+    await anvil.publicClient.request({ method: "evm_increaseTime", params: [REPORT_WINDOW_SECONDS + 1] } as never);
+    await send(CLIENT, { address: jobMarket, abi: jobMarketAbi, functionName: "reclaimMissed", args: [BigInt(jobId), true] });
+
+    const from = sent.length;
+    expect(await advanceJobWaves(jobId)).toMatchObject({ wave: 1, published: true, status: "OPEN" });
+    const job = await onChainJob(jobId);
+    expect(job.inviteRoot).toBe(rootOf(jobId, [NEAR]));
+    expect(job.openToAll).toBe(false);
+    expect(emailsSince(from)).toEqual([NEAR.email]);
+    expect(await prisma.job.findUniqueOrThrow({ where: { onChainJobId: jobId } })).toMatchObject({
+      status: "OPEN",
+      assessorAddress: null,
+    });
+    // The reopened Wave 1 window holds: no immediate Wave 2.
+    expect(await advanceJobWaves(jobId, later(30))).toMatchObject({ wave: 1, published: false });
+  });
+
+  it("restarts at Wave 1 for a legacy row without acceptDeadline that missed the assignment", async () => {
+    const jobId = await postJob();
+    await advanceJobWaves(jobId, later(61));
+    await advanceJobWaves(jobId, later(122));
+    await send(FAR.account, { address: jobMarket, abi: jobMarketAbi, functionName: "acceptJob", args: [BigInt(jobId), []] });
+    await anvil.publicClient.request({ method: "evm_increaseTime", params: [REPORT_WINDOW_SECONDS + 1] } as never);
+    await send(CLIENT, { address: jobMarket, abi: jobMarketAbi, functionName: "reclaimMissed", args: [BigInt(jobId), true] });
+    // A row from before `acceptDeadline` was mirrored, never synced after acceptJob.
+    await prisma.job.update({ where: { onChainJobId: jobId }, data: { acceptDeadline: null, assessorAddress: null } });
+
+    expect(await advanceJobWaves(jobId)).toMatchObject({ wave: 1, published: true, status: "OPEN" });
+    expect((await onChainJob(jobId)).inviteRoot).toBe(rootOf(jobId, [NEAR]));
   });
 });

@@ -29,10 +29,15 @@ contract JobMarket is AccessControl, ReentrancyGuard {
     bytes32 public constant MATCHER = keccak256("MATCHER");
     /// @notice Time after `postJob` during which an Assessor can accept; afterwards anyone can expire the Job.
     uint256 public constant ACCEPT_WINDOW = 5 minutes;
+    /// @notice Time after `acceptJob` for the Assessor to submit the Assessment Report (demo value for 48 h).
+    uint256 public constant REPORT_WINDOW = 3 minutes;
+    /// @notice Time after `submitReport` for the Client to confirm or dispute; afterwards the Assessor can claim (demo value for 72 h).
+    uint256 public constant AUTO_RELEASE_WINDOW = 2 minutes;
+    uint256 private constant BPS = 10_000;
     /// @notice Max age of the `timestamp` public input of an ownership proof.
     uint256 public constant PROOF_MAX_AGE = 1 hours;
 
-    /// @dev Full lifecycle from the spec; this contract implements Open -> Assigned | Cancelled | Expired so far.
+    /// @dev Full Job lifecycle from the spec.
     enum JobStatus {
         Open,
         Assigned,
@@ -57,6 +62,12 @@ contract JobMarket is AccessControl, ReentrancyGuard {
         /// @dev StandardMerkleTree root over ["uint256", "address"] leaves (jobId, Assessor) of the latest wave.
         bytes32 inviteRoot;
         bool openToAll;
+        /// @dev Set by `acceptJob`; the Assessment Report must be submitted before it.
+        uint256 reportDeadline;
+        /// @dev keccak256 of the encrypted Assessment Report stored on IPFS under `reportCid`.
+        bytes32 reportHash;
+        string reportCid;
+        uint256 reportSubmittedAt;
     }
 
     /// @notice Groth16 proof plus the `now` public input it was generated with.
@@ -73,6 +84,11 @@ contract JobMarket is AccessControl, ReentrancyGuard {
     /// @notice Registry EdDSA (BabyJubJub) public key that must sign ownership Credentials.
     uint256 public immutable registryAx;
     uint256 public immutable registryAy;
+
+    /// @notice Platform fee withheld from every Assessor payout, in basis points (setter in #7).
+    uint256 public feeBps = 1000;
+    /// @notice Receives the platform fee.
+    address public treasury;
 
     /// @notice Fixed assessment price in mEURC base units per asset category bit index.
     mapping(uint8 category => uint256 price) public categoryPrice;
@@ -93,6 +109,14 @@ contract JobMarket is AccessControl, ReentrancyGuard {
     event WavePublished(uint256 indexed jobId, bytes32 inviteRoot, bool openToAll);
     event JobAccepted(uint256 indexed jobId, address indexed assessor);
     event JobExpired(uint256 indexed jobId, address indexed client, uint256 refund);
+    event ReportSubmitted(uint256 indexed jobId, address indexed assessor, bytes32 reportHash, string reportCid);
+    /// @notice Escrow released: `assessorPayout + fee + clientRefund == price`.
+    event JobCompleted(
+        uint256 indexed jobId, address indexed assessor, uint256 assessorPayout, uint256 fee, uint256 clientRefund
+    );
+    event DisputeOpened(uint256 indexed jobId, address indexed client);
+    /// @notice An Assessor missed the report deadline and the Client put the Job back on the market.
+    event JobReopened(uint256 indexed jobId, address indexed missedAssessor, uint256 acceptDeadline);
     event CategoryPriceSet(uint8 indexed category, uint256 price);
 
     error UnpricedCategory(uint8 category);
@@ -104,6 +128,15 @@ contract JobMarket is AccessControl, ReentrancyGuard {
     error AcceptWindowOpen();
     error NotEligibleAssessor();
     error NotInvited();
+    error NotJobAssessor();
+    error JobNotAssigned();
+    error ReportWindowClosed();
+    error ReportNotSubmitted();
+    error AutoReleaseWindowOpen();
+    error AutoReleaseWindowClosed();
+    error JobNotDisputed();
+    error ReportWindowOpen();
+    error InvalidAssessorBps();
 
     constructor(
         IERC20 meurc_,
@@ -111,8 +144,10 @@ contract JobMarket is AccessControl, ReentrancyGuard {
         AssessorRegistry assessorRegistry_,
         uint256 registryAx_,
         uint256 registryAy_,
-        address superAdmin
+        address superAdmin,
+        address treasury_
     ) {
+        treasury = treasury_;
         meurc = meurc_;
         ownershipVerifier = ownershipVerifier_;
         assessorRegistry = assessorRegistry_;
@@ -169,7 +204,11 @@ contract JobMarket is AccessControl, ReentrancyGuard {
             assessor: address(0),
             acceptDeadline: block.timestamp + ACCEPT_WINDOW,
             inviteRoot: bytes32(0),
-            openToAll: false
+            openToAll: false,
+            reportDeadline: 0,
+            reportHash: bytes32(0),
+            reportCid: "",
+            reportSubmittedAt: 0
         });
         meurc.safeTransferFrom(msg.sender, address(this), price);
         emit JobPosted(
@@ -208,6 +247,7 @@ contract JobMarket is AccessControl, ReentrancyGuard {
         }
         job.status = JobStatus.Assigned;
         job.assessor = msg.sender;
+        job.reportDeadline = block.timestamp + REPORT_WINDOW;
         emit JobAccepted(jobId, msg.sender);
     }
 
@@ -221,8 +261,95 @@ contract JobMarket is AccessControl, ReentrancyGuard {
         emit JobExpired(jobId, job.client, job.price);
     }
 
+    /// @notice The assigned Assessor submits the encrypted Assessment Report's hash and IPFS CID.
+    function submitReport(uint256 jobId, bytes32 reportHash, string calldata reportCid) external {
+        Job storage job = _jobs[jobId];
+        if (job.assessor != msg.sender) revert NotJobAssessor();
+        if (job.status != JobStatus.Assigned) revert JobNotAssigned();
+        if (block.timestamp >= job.reportDeadline) revert ReportWindowClosed();
+        job.status = JobStatus.ReportSubmitted;
+        job.reportHash = reportHash;
+        job.reportCid = reportCid;
+        job.reportSubmittedAt = block.timestamp;
+        emit ReportSubmitted(jobId, msg.sender, reportHash, reportCid);
+    }
+
+    /// @notice The Client accepts the Assessment Report and releases the escrow to the Assessor minus the fee.
+    function confirmJob(uint256 jobId) external nonReentrant {
+        Job storage job = _jobs[jobId];
+        if (job.client != msg.sender) revert NotJobClient();
+        if (job.status != JobStatus.ReportSubmitted) revert ReportNotSubmitted();
+        _complete(jobId, job, job.price);
+        assessorRegistry.recordCompletedJob(job.assessor);
+    }
+
+    /// @notice The Assessor releases the escrow when the Client neither confirmed nor disputed in time.
+    function claimAutoRelease(uint256 jobId) external nonReentrant {
+        Job storage job = _jobs[jobId];
+        if (job.assessor != msg.sender) revert NotJobAssessor();
+        if (job.status != JobStatus.ReportSubmitted) revert ReportNotSubmitted();
+        if (block.timestamp < job.reportSubmittedAt + AUTO_RELEASE_WINDOW) revert AutoReleaseWindowOpen();
+        _complete(jobId, job, job.price);
+        assessorRegistry.recordCompletedJob(job.assessor);
+    }
+
+    /// @notice The Client disputes the Assessment Report before auto-release; the escrow stays locked.
+    function openDispute(uint256 jobId) external {
+        Job storage job = _jobs[jobId];
+        if (job.client != msg.sender) revert NotJobClient();
+        if (job.status != JobStatus.ReportSubmitted) revert ReportNotSubmitted();
+        if (block.timestamp >= job.reportSubmittedAt + AUTO_RELEASE_WINDOW) revert AutoReleaseWindowClosed();
+        job.status = JobStatus.Disputed;
+        assessorRegistry.recordDisputedJob(job.assessor);
+        emit DisputeOpened(jobId, msg.sender);
+    }
+
+    /// @notice Super Admin splits a disputed escrow: `assessorBps` of the price goes to the Assessor (minus the fee
+    ///         on that share), the rest returns to the Client without a fee.
+    function resolveDispute(uint256 jobId, uint16 assessorBps) external onlyRole(SUPER_ADMIN) nonReentrant {
+        Job storage job = _jobs[jobId];
+        if (job.status != JobStatus.Disputed) revert JobNotDisputed();
+        if (assessorBps > BPS) revert InvalidAssessorBps();
+        _complete(jobId, job, job.price * assessorBps / BPS);
+    }
+
+    /// @notice After a missed report deadline the Client either takes a full refund (`reopen = false`) or reopens
+    ///         the Job for a fresh invite wave with the escrow still locked (`reopen = true`).
+    function reclaimMissed(uint256 jobId, bool reopen) external nonReentrant {
+        Job storage job = _jobs[jobId];
+        if (job.client != msg.sender) revert NotJobClient();
+        if (job.status != JobStatus.Assigned) revert JobNotAssigned();
+        if (block.timestamp < job.reportDeadline) revert ReportWindowOpen();
+        address missedAssessor = job.assessor;
+        assessorRegistry.recordMissedJob(missedAssessor);
+        if (reopen) {
+            job.status = JobStatus.Open;
+            job.assessor = address(0);
+            job.inviteRoot = bytes32(0);
+            job.openToAll = false;
+            job.acceptDeadline = block.timestamp + ACCEPT_WINDOW;
+            emit JobReopened(jobId, missedAssessor, job.acceptDeadline);
+        } else {
+            job.status = JobStatus.Cancelled;
+            meurc.safeTransfer(msg.sender, job.price);
+            emit JobCancelled(jobId, msg.sender, job.price);
+        }
+    }
+
     function getJob(uint256 jobId) external view returns (Job memory) {
         return _jobs[jobId];
+    }
+
+    /// @dev Pays `share` of the escrow to the Assessor minus the fee on `share`; the rest returns to the Client fee-free.
+    function _complete(uint256 jobId, Job storage job, uint256 share) private {
+        job.status = JobStatus.Completed;
+        uint256 fee = share * feeBps / BPS;
+        uint256 assessorPayout = share - fee;
+        uint256 clientRefund = job.price - share;
+        if (assessorPayout > 0) meurc.safeTransfer(job.assessor, assessorPayout);
+        if (fee > 0) meurc.safeTransfer(treasury, fee);
+        if (clientRefund > 0) meurc.safeTransfer(job.client, clientRefund);
+        emit JobCompleted(jobId, job.assessor, assessorPayout, fee, clientRefund);
     }
 
     function _setCategoryPrice(uint8 category, uint256 price) private {
