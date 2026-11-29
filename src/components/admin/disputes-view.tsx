@@ -10,7 +10,7 @@ import { PLATFORM_FEE_PERCENT, getConfiguredJobMarketAddress, jobMarketAbi } fro
 import { fetchAndVerifyReport } from "@/lib/job-encryption";
 import { cn } from "@/lib/utils";
 import { getJobSecretsAction, getReportSecretsAction, listDisputesAction, syncJobStatusAction } from "@/server/actions/jobs";
-import type { Dispute, JobSecrets, ReportSecrets } from "@/server/job-access";
+import type { Dispute, JobSecrets, ReportSecrets } from "@/lib/job-market";
 import { SPLIT_STEP_PERCENT, computeDisputeSplit, formatFeeBps, formatMeurc, shortAddress, snapSplitPercent } from "./logic";
 import { ActionStatus, DetailRow, FileRow } from "./ui";
 

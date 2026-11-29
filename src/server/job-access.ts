@@ -1,5 +1,5 @@
 import { getAddress, isAddressEqual } from "viem";
-import type { JobStatus } from "@/lib/job-market";
+import { DISPUTE_QUEUE_STATUSES, REPORT_STATUSES, type Dispute, type JobSecrets, type JobStatus, type ReportSecrets } from "@/lib/job-market";
 import { hasSuperAdminRole } from "@/server/chain";
 import { prisma } from "@/server/db";
 import { readAndSyncJob } from "@/server/jobs";
@@ -23,20 +23,7 @@ export class JobNotFoundError extends Error {
   }
 }
 
-export interface JobSecrets {
-  onChainJobId: number;
-  location: string;
-  latitude: number | null;
-  longitude: number | null;
-  descriptionCid: string;
-  /** AES-256-GCM key (base64) for the encrypted description and photos at `descriptionCid`. */
-  descriptionKey: string;
-  category: number;
-  publicSummary: string;
-  /** Escrowed mEURC base units (decimal string). */
-  price: string;
-  status: JobStatus;
-}
+export type { Dispute, JobSecrets, ReportSecrets };
 
 export interface AssessorContact {
   walletAddress: string;
@@ -60,18 +47,19 @@ async function isDisputeReviewer(address: `0x${string}`, status: JobStatus): Pro
   return status === "DISPUTED" && (await hasSuperAdminRole(address));
 }
 
-/** Vehicle location and description key, for the on-chain `job.assessor` (and a Super Admin while Disputed). */
+/** Vehicle location and description key for the on-chain `job.assessor`; a Super Admin gets only the key while Disputed. */
 export async function getJobSecrets(token: string | null | undefined, onChainJobId: number): Promise<JobSecrets> {
   const { address, row, onChain } = await loadJob(token, onChainJobId);
   const isAssessor = !!onChain.assessorAddress && isAddressEqual(onChain.assessorAddress, address);
   if (!isAssessor && !(await isDisputeReviewer(address, onChain.status))) {
     throw new JobAccessDeniedError("Only the assigned Assessor can read the Job location and key");
   }
+  // The dispute review needs the description and report, never the vehicle location.
   return {
     onChainJobId,
-    location: row.location,
-    latitude: row.latitude,
-    longitude: row.longitude,
+    location: isAssessor ? row.location : null,
+    latitude: isAssessor ? row.latitude : null,
+    longitude: isAssessor ? row.longitude : null,
     descriptionCid: row.descriptionCid,
     descriptionKey: row.descriptionKey,
     category: row.category,
@@ -80,19 +68,6 @@ export async function getJobSecrets(token: string | null | undefined, onChainJob
     status: onChain.status,
   };
 }
-
-export interface ReportSecrets {
-  onChainJobId: number;
-  /** IPFS CID of the encrypted Assessment Report. */
-  reportCid: string;
-  /** AES-256-GCM key (base64) for the Assessment Report at `reportCid`. */
-  reportKey: string;
-  /** keccak256 of the encrypted Assessment Report, as recorded on chain. */
-  reportHash: string;
-  status: JobStatus;
-}
-
-const REPORT_STATUSES: readonly JobStatus[] = ["REPORT_SUBMITTED", "DISPUTED", "COMPLETED"];
 
 /** Assessment Report key and CID, for the on-chain `job.client` once submitted (and a Super Admin while Disputed). */
 export async function getReportSecrets(token: string | null | undefined, onChainJobId: number): Promise<ReportSecrets> {
@@ -107,17 +82,6 @@ export async function getReportSecrets(token: string | null | undefined, onChain
   return { onChainJobId, reportCid: row.reportCid, reportKey: row.reportKey, reportHash: row.reportHash, status: onChain.status };
 }
 
-export interface Dispute {
-  onChainJobId: number;
-  clientAddress: string;
-  assessorAddress: string | null;
-  /** Escrowed mEURC base units (decimal string). */
-  price: string;
-  disputeReason: string | null;
-  descriptionCid: string;
-  reportCid: string | null;
-}
-
 /** Disputed Jobs for the Super Admin review queue, oldest first. */
 export async function listDisputes(token: string | null | undefined): Promise<Dispute[]> {
   const { address } = await requireAuthSession(token);
@@ -126,7 +90,7 @@ export async function listDisputes(token: string | null | undefined): Promise<Di
   }
   // shortcut: re-reads every ReportSubmitted/Disputed Job so an unsynced `openDispute` shows up; add an index or cursor when the queue grows.
   const rows = await prisma.job.findMany({
-    where: { status: { in: ["REPORT_SUBMITTED", "DISPUTED"] } },
+    where: { status: { in: [...DISPUTE_QUEUE_STATUSES] } },
     orderBy: { updatedAt: "asc" },
   });
   const onChain = await Promise.allSettled(rows.map((r) => readAndSyncJob(r.onChainJobId)));

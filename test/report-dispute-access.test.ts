@@ -277,7 +277,14 @@ describe("Assessment Report and dispute access", () => {
   });
 
   it("gives the Super Admin both keys and the dispute list while Disputed", async () => {
-    expect(await getJobSecrets(tokens.admin, jobId)).toMatchObject({ descriptionKey: DESCRIPTION_KEY, status: "DISPUTED" });
+    // The dispute review needs the description, not the vehicle location.
+    expect(await getJobSecrets(tokens.admin, jobId)).toMatchObject({
+      descriptionKey: DESCRIPTION_KEY,
+      status: "DISPUTED",
+      location: null,
+      latitude: null,
+      longitude: null,
+    });
     expect(await getReportSecrets(tokens.admin, jobId)).toMatchObject({ reportKey: REPORT_KEY, status: "DISPUTED" });
     expect(await getReportSecrets(tokens.client, jobId)).toMatchObject({ reportKey: REPORT_KEY });
     for (const token of [tokens.assessor, tokens.stranger]) {

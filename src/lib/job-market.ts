@@ -12,8 +12,55 @@ export const JOB_STATUSES = [
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
+/** Statuses that hold the Assignment: the Assessor still owes or holds an Assessment Report. */
+export const ASSIGNED_STATUSES: readonly JobStatus[] = ["ASSIGNED", "REPORT_SUBMITTED"];
+/** Statuses in which the Client may read the Assessment Report. */
+export const REPORT_STATUSES: readonly JobStatus[] = ["REPORT_SUBMITTED", "DISPUTED", "COMPLETED"];
+/** Statuses a Job can be in when the Super Admin dispute queue looks for Disputed Jobs (an `openDispute` may be unsynced). */
+export const DISPUTE_QUEUE_STATUSES: readonly JobStatus[] = ["REPORT_SUBMITTED", "DISPUTED"];
+/** Final statuses: the escrow is settled. */
+export const TERMINAL_STATUSES: readonly JobStatus[] = ["COMPLETED", "CANCELLED", "EXPIRED"];
+
 /** Platform fee withheld from the escrow at payout (Figma: "Naknada platforme (10%)"). */
 export const PLATFORM_FEE_PERCENT = 10;
+
+/** Job location, coordinates and description key: the location only for the assigned Assessor, not the Super Admin. */
+export interface JobSecrets {
+  onChainJobId: number;
+  location: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  descriptionCid: string;
+  /** AES-256-GCM key (base64) for the encrypted description and photos at `descriptionCid`. */
+  descriptionKey: string;
+  category: number;
+  publicSummary: string;
+  /** Escrowed mEURC base units (decimal string). */
+  price: string;
+  status: JobStatus;
+}
+
+export interface ReportSecrets {
+  onChainJobId: number;
+  /** IPFS CID of the encrypted Assessment Report. */
+  reportCid: string;
+  /** AES-256-GCM key (base64) for the Assessment Report at `reportCid`. */
+  reportKey: string;
+  /** keccak256 of the encrypted Assessment Report, as recorded on chain. */
+  reportHash: string;
+  status: JobStatus;
+}
+
+export interface Dispute {
+  onChainJobId: number;
+  clientAddress: string;
+  assessorAddress: string | null;
+  /** Escrowed mEURC base units (decimal string). */
+  price: string;
+  disputeReason: string | null;
+  descriptionCid: string;
+  reportCid: string | null;
+}
 
 /** Mirrors `JobMarket.ACCEPT_WINDOW`: a Job can be accepted until `postJob` time + this window. */
 export const ACCEPT_WINDOW_SECONDS = 5 * 60;
