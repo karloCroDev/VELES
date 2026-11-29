@@ -8,8 +8,11 @@ import {
   describeCategories,
   filterPayouts,
   formatCountdown,
+  acceptJobErrorMessage,
   formatMeurc,
+  focusOffers,
   payoutStats,
+  toOfferView,
   payoutsToCsv,
   splitPayout,
   validateAssessorApplication,
@@ -137,5 +140,60 @@ describe("Assessor offers & routing", () => {
     const items = ROLE_NAV.assessor.items;
     expect(getActiveNavHref(items, "/assessor/register")).toBe("/assessor/credential");
     expect(getActiveNavHref(items, "/assessor/jobs/1044/report")).toBe("/assessor/jobs");
+  });
+});
+
+describe("Assessor offers from the Matcher", () => {
+  const offer = {
+    onChainJobId: 7,
+    category: 0,
+    categoryLabel: "Osobni automobil",
+    publicSummary: "Sudar, prednji branik",
+    distanceKm: 12.6,
+    netPayout: "90000000",
+    wave: 1,
+    openToAll: false,
+    proof: [] as `0x${string}`[],
+  };
+
+  it("maps an offer to Job Card copy with net mEURC and rounded distance", () => {
+    expect(toOfferView(offer)).toEqual({
+      id: "7",
+      icon: "directions_car",
+      title: "Osobni automobil",
+      summary: "Sudar, prednji branik",
+      netMeurc: 90,
+      distanceLabel: "~13 km",
+      waveLabel: "val 1",
+    });
+    expect(toOfferView({ ...offer, distanceKm: null, wave: 3, openToAll: true, netPayout: "4500000" })).toMatchObject({
+      netMeurc: 4.5,
+      distanceLabel: "udaljenost nepoznata",
+      waveLabel: "val 3 · otvoreno svima",
+    });
+  });
+
+  it("puts the Job from the e-mail link first and flags it when it is no longer offered", () => {
+    const offers = [offer, { ...offer, onChainJobId: 9 }];
+    expect(focusOffers(offers, "9")).toEqual({ offers: [offers[1], offers[0]], missing: null });
+    expect(focusOffers(offers, undefined)).toEqual({ offers, missing: null });
+    expect(focusOffers(offers, "12")).toEqual({ offers, missing: "12" });
+  });
+
+  it("explains acceptJob reverts in Croatian", () => {
+    const revert = (name: string) => new Error(`The contract function "acceptJob" reverted.\n\nError: ${name}()`);
+    expect(acceptJobErrorMessage(revert("JobNotOpen"))).toEqual({
+      takenByOther: true,
+      message: "Drugi procjenitelj potvrdio je transakciju prije vas. Iznos vam nije naplaćen, platili ste samo gas.",
+    });
+    expect(acceptJobErrorMessage(revert("AcceptWindowClosed")).message).toBe("Rok za prihvaćanje ovog posla je istekao.");
+    expect(acceptJobErrorMessage(revert("NotInvited")).message).toBe("Još niste pozvani u trenutnom valu.");
+    expect(acceptJobErrorMessage(revert("NotEligibleAssessor")).message).toBe(
+      "Vaš certifikat ne pokriva ovu kategoriju ili je opozvan."
+    );
+    expect(acceptJobErrorMessage(new Error("User rejected the request."))).toEqual({
+      takenByOther: false,
+      message: "User rejected the request.",
+    });
   });
 });

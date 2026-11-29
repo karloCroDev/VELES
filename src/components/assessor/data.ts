@@ -75,8 +75,6 @@ export interface AssessorJob {
   /** Matcher wave (1 = 20 km, 2 = 50 km). */
   wave?: 1 | 2;
   distanceKm?: number;
-  /** Seconds left to accept an invite (Ponuđeni only). */
-  expiresInSeconds?: number;
   /** Detail-page copy for assigned Jobs. */
   assignedOn?: string;
   reportDeadline?: string;
@@ -88,45 +86,6 @@ export interface AssessorJob {
   photoCount?: number;
   submittedReport?: { fileName: string; meta: string; cid: string; submittedOn: string };
 }
-
-/** Invites currently offered to this Assessor (Figma "Novi pozivi"). */
-export const OFFERED_JOBS: AssessorJob[] = [
-  {
-    id: "1047",
-    icon: "directions_car",
-    title: "Osobno vozilo",
-    location: "Zagreb",
-    status: "Otvoren",
-    summary: "Sudar na raskrižju, prednji dio.",
-    grossMeurc: 100,
-    wave: 1,
-    distanceKm: 6,
-    expiresInSeconds: 42,
-  },
-  {
-    id: "1048",
-    icon: "local_shipping",
-    title: "Teretno vozilo",
-    location: "Sesvete",
-    status: "Otvoren",
-    summary: "Ogreben bok prikolice pri parkiranju.",
-    grossMeurc: 200,
-    wave: 2,
-    distanceKm: 14,
-    expiresInSeconds: 58,
-  },
-  {
-    id: "1046",
-    icon: "directions_car",
-    title: "Osobno vozilo",
-    location: "Zagreb",
-    status: "Već dodijeljen",
-    statusTone: "neutral",
-    summary: "Udubljenje na stražnjim vratima.",
-    grossMeurc: 100,
-    wave: 1,
-  },
-];
 
 /** Jobs assigned to this Assessor on-chain (Figma "Moji aktivni poslovi"). */
 export const ASSIGNED_JOBS: AssessorJob[] = [

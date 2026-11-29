@@ -10,7 +10,7 @@ import {
   getOwnAssessorApplication,
   submitAssessorApplication,
 } from "@/server/assessors";
-import { recordPostedJob, syncJobStatus } from "@/server/jobs";
+import { findClientJob, listAssignedJobs, recordPostedJob, syncJobStatus } from "@/server/jobs";
 import { JobAccessDeniedError, getAssignedAssessorContact, getJobSecrets } from "@/server/job-access";
 import { getIssuerPublicKey } from "@/server/issuer-eddsa";
 import { getRegistryPublicKey } from "@/server/registry-eddsa";
@@ -200,10 +200,15 @@ describe("Job secrets and Assessor contact after assignment", () => {
       await expect(getAssignedAssessorContact(token, jobId)).rejects.toBeInstanceOf(JobAccessDeniedError);
     }
     await expect(getJobSecrets(null, jobId)).rejects.toMatchObject({ status: 401 });
+    const { timestamp } = await anvil.publicClient.getBlock();
+    expect(await findClientJob(tokens.client, String(jobId))).toMatchObject({ status: "Otvoren", wave: 0 });
+    expect((await findClientJob(tokens.client, String(jobId)))!.acceptDeadline).toBeGreaterThan(Number(timestamp));
   });
 
   it("syncs acceptJob to ASSIGNED with the Assessor address", async () => {
     await send(ASSESSOR, jobMarket, jobMarketAbi, "acceptJob", [BigInt(jobId), []]);
+    // The Client Job page reads the on-chain status itself, before anyone calls syncJobStatus.
+    expect((await findClientJob(tokens.client, String(jobId)))?.status).toBe("Dodijeljen");
     expect(await syncJobStatus(tokens.stranger, jobId)).toBe("ASSIGNED");
     expect(await prisma.job.findUniqueOrThrow({ where: { onChainJobId: jobId } })).toMatchObject({
       status: "ASSIGNED",
@@ -219,10 +224,20 @@ describe("Job secrets and Assessor contact after assignment", () => {
       longitude: 15.9452,
       descriptionCid: "bafyjobdescription",
       descriptionKey: DESCRIPTION_KEY,
+      category: 0,
+      publicSummary: "Sudar na raskrizju",
+      price: "100000000",
+      status: "ASSIGNED",
     });
     for (const token of [tokens.client, tokens.other, tokens.stranger]) {
       await expect(getJobSecrets(token, jobId)).rejects.toMatchObject({ status: 403 });
     }
+  });
+
+  it("lists the Job among the assigned Assessor's active Jobs only", async () => {
+    expect((await listAssignedJobs(tokens.assessor)).map((j) => j.onChainJobId)).toContain(jobId);
+    expect((await listAssignedJobs(tokens.other)).map((j) => j.onChainJobId)).not.toContain(jobId);
+    await expect(listAssignedJobs(null)).rejects.toMatchObject({ status: 401 });
   });
 
   it("releases the Assessor contact only to the Job's Client", async () => {

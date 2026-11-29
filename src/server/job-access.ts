@@ -1,4 +1,5 @@
 import { isAddressEqual } from "viem";
+import type { JobStatus } from "@/lib/job-market";
 import { prisma } from "@/server/db";
 import { readAndSyncJob } from "@/server/jobs";
 import { requireAuthSession } from "@/server/siwe-session";
@@ -29,6 +30,11 @@ export interface JobSecrets {
   descriptionCid: string;
   /** AES-256-GCM key (base64) for the encrypted description and photos at `descriptionCid`. */
   descriptionKey: string;
+  category: number;
+  publicSummary: string;
+  /** Escrowed mEURC base units (decimal string). */
+  price: string;
+  status: JobStatus;
 }
 
 export interface AssessorContact {
@@ -61,6 +67,10 @@ export async function getJobSecrets(token: string | null | undefined, onChainJob
     longitude: row.longitude,
     descriptionCid: row.descriptionCid,
     descriptionKey: row.descriptionKey,
+    category: row.category,
+    publicSummary: row.publicSummary,
+    price: row.price,
+    status: onChain.status,
   };
 }
 

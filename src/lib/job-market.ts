@@ -174,4 +174,10 @@ export const jobMarketAbi = [
     ],
     anonymous: false,
   },
+  // Custom errors the accept/expire UI decodes from simulated reverts.
+  { type: "error", name: "JobNotOpen", inputs: [] },
+  { type: "error", name: "AcceptWindowClosed", inputs: [] },
+  { type: "error", name: "AcceptWindowOpen", inputs: [] },
+  { type: "error", name: "NotEligibleAssessor", inputs: [] },
+  { type: "error", name: "NotInvited", inputs: [] },
 ] as const;

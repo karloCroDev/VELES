@@ -144,6 +144,28 @@ export async function listClientJobs(token: string | null | undefined): Promise<
 export async function findClientJob(token: string | null | undefined, jobId: string): Promise<ClientJob | null> {
   const { address } = await requireAuthSession(token);
   if (!/^\d{1,9}$/.test(jobId)) return null;
-  const job = await prisma.job.findFirst({ where: { onChainJobId: Number(jobId), clientAddress: address } });
-  return job ? toClientJob(job) : null;
+  const onChainJobId = Number(jobId);
+  if (!(await prisma.job.findFirst({ where: { onChainJobId, clientAddress: address } }))) return null;
+  // Viewing the Job drives the Matcher (ADR 0001); a Matcher failure must not hide the Job.
+  const matching = await advanceJobWaves(onChainJobId).catch((err) => {
+    console.error(`Matcher wave for Job ${onChainJobId} failed`, err);
+    return null;
+  });
+  const onChain = await readAndSyncJob(onChainJobId);
+  const job = await prisma.job.findUniqueOrThrow({ where: { onChainJobId } });
+  const wave =
+    matching?.wave ??
+    (await prisma.jobWave.findFirst({ where: { onChainJobId }, orderBy: { wave: "desc" } }))?.wave ??
+    0;
+  return { ...toClientJob(job), wave, acceptDeadline: Number(onChain.acceptDeadline) };
+}
+
+/** Jobs the session Assessor accepted that still await or hold an Assessment Report, newest first. */
+export async function listAssignedJobs(token: string | null | undefined) {
+  const { address } = await requireAuthSession(token);
+  return prisma.job.findMany({
+    where: { assessorAddress: address, status: { in: ["ASSIGNED", "REPORT_SUBMITTED"] } },
+    select: { onChainJobId: true, category: true, publicSummary: true, price: true, status: true },
+    orderBy: { updatedAt: "desc" },
+  });
 }

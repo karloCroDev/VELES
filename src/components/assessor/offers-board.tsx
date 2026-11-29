@@ -2,114 +2,116 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui";
-import { Callout, FilterTab, FilterTabs, GroupTitle, JobCard, StatTile } from "@/components/domain";
-import {
-  ASSESSOR_PROFILE,
-  ASSIGNED_JOBS,
-  COMPLETED_JOBS,
-  COMPLETED_JOBS_TOTAL,
-  OFFERED_JOBS,
-  type AssessorJob,
-} from "./data";
-import { formatCountdown, splitPayout } from "./logic";
+import { useRouter } from "next/navigation";
+import { formatUnits } from "viem";
+import { usePublicClient, useWalletClient } from "wagmi";
+import { Button, MaterialIcon } from "@/components/ui";
+import { ASSET_CATEGORIES, Callout, FilterTab, FilterTabs, GroupTitle, JobCard, StatTile } from "@/components/domain";
+import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
+import { MEURC_DECIMALS } from "@/lib/meurc";
+import { syncJobStatusAction } from "@/server/actions/jobs";
+import type { listAssignedJobs } from "@/server/jobs";
+import type { AssessorOffer } from "@/server/matcher";
+import { ASSESSOR_PROFILE, COMPLETED_JOBS, COMPLETED_JOBS_TOTAL } from "./data";
+import { acceptJobErrorMessage, focusOffers, splitPayout, toOfferView } from "./logic";
 import { SearchField } from "./ui";
 
-type OffersTab = "offered" | "active" | "done";
-type AcceptState = "idle" | "pending" | "accepted";
+export type AssignedJob = Awaited<ReturnType<typeof listAssignedJobs>>[number];
 
-function matches(job: AssessorJob, query: string) {
+type OffersTab = "offered" | "active" | "done";
+
+function matches(text: string, query: string) {
   const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return `${job.title} ${job.location} ${job.summary} #${job.id}`.toLowerCase().includes(q);
+  return !q || text.toLowerCase().includes(q);
 }
 
-/** Offered Job card with a live acceptance countdown and stubbed acceptJob transaction. */
-function OfferCard({ job }: { job: AssessorJob }) {
-  const [secondsLeft, setSecondsLeft] = React.useState(job.expiresInSeconds ?? 0);
-  const [accept, setAccept] = React.useState<AcceptState>("idle");
-  const takenByOther = job.status === "Već dodijeljen";
-  const expired = !takenByOther && accept === "idle" && job.expiresInSeconds !== undefined && secondsLeft <= 0;
-
-  React.useEffect(() => {
-    if (job.expiresInSeconds === undefined || accept !== "idle") return;
-    const t = window.setInterval(() => setSecondsLeft((s) => Math.max(0, s - 1)), 1000);
-    return () => window.clearInterval(t);
-  }, [job.expiresInSeconds, accept]);
+/**
+ * Matcher offer: one signature calls `JobMarket.acceptJob` with the server-provided Merkle proof,
+ * then the status is synced and the Assessor lands on the Job with location and decrypted description.
+ */
+function OfferCard({ offer, linked }: { offer: AssessorOffer; linked: boolean }) {
+  const router = useRouter();
+  const publicClient = usePublicClient();
+  const { data: walletClient } = useWalletClient();
+  const [pending, setPending] = React.useState(false);
+  const [failure, setFailure] = React.useState<{ takenByOther: boolean; message: string } | null>(null);
+  const view = toOfferView(offer);
 
   const onAccept = async () => {
-    setAccept("pending");
-    // TODO: on-chain — call JobEscrow.acceptJob(jobId) via wagmi, then verify the receipt
-    // with a Server Action (viem) before showing the Job as assigned.
-    await new Promise((r) => setTimeout(r, 1200));
-    setAccept("accepted");
+    if (pending) return;
+    const jobMarket = getConfiguredJobMarketAddress();
+    if (!walletClient || !publicClient || !jobMarket) {
+      setFailure({ takenByOther: false, message: "Spojite novčanik na podržanu mrežu." });
+      return;
+    }
+    setPending(true);
+    setFailure(null);
+    try {
+      // Simulating first decodes JobMarket reverts (e.g. JobNotOpen when someone was faster).
+      const { request } = await publicClient.simulateContract({
+        address: jobMarket,
+        abi: jobMarketAbi,
+        functionName: "acceptJob",
+        args: [BigInt(offer.onChainJobId), offer.proof],
+        account: walletClient.account,
+      });
+      const hash = await walletClient.writeContract(request);
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error("Transakcija acceptJob nije uspjela.");
+      await syncJobStatusAction(offer.onChainJobId);
+      router.push(`/assessor/jobs/${offer.onChainJobId}`);
+    } catch (err) {
+      setFailure(acceptJobErrorMessage(err));
+      setPending(false);
+    }
   };
 
-  const net = splitPayout(job.grossMeurc).net;
-  const subtitle = takenByOther
-    ? `${job.location} · val ${job.wave} · posao #${job.id}`
-    : accept === "accepted"
-      ? `${job.location} · posao #${job.id}`
-      : expired
-        ? `${job.location} · val ${job.wave} · poziv je istekao`
-        : `${job.location} · val ${job.wave} · ističe za ${formatCountdown(secondsLeft)}`;
-
-  let status: string = job.status;
-  let statusTone = job.statusTone;
-  if (accept === "accepted") status = "Dodijeljen";
-  else if (expired) {
-    status = "Istekao";
-    statusTone = "neutral";
-  }
-
-  let meta: React.ReactNode = `Dobivate ${net} mEURC · ~${job.distanceKm} km`;
-  let action: React.ReactNode = (
-    <Button variant="secondary" onClick={onAccept} disabled={accept === "pending" || expired} aria-live="polite">
-      {accept === "pending" ? "Potvrđujem…" : "Prihvati posao"}
-    </Button>
-  );
-  if (takenByOther) {
-    meta = "Drugi procjenitelj prihvatio je prvi";
-    action = null;
-  } else if (accept === "accepted") {
-    meta = `Prihvatili ste posao · dobivate ${net} mEURC`;
-    action = (
-      <Button variant="secondary" asChild>
-        <Link href="/assessor/jobs">Moji poslovi</Link>
-      </Button>
-    );
-  } else if (expired) {
-    meta = "Poziv je prešao na sljedeći val";
-    action = null;
-  }
-
+  const takenByOther = failure?.takenByOther ?? false;
   return (
     <JobCard
-      icon={job.icon}
-      title={job.title}
-      subtitle={subtitle}
-      status={status}
-      statusTone={statusTone}
-      summary={job.summary}
-      meta={meta}
-      action={action}
+      icon={view.icon}
+      title={view.title}
+      subtitle={`${view.distanceLabel} · ${view.waveLabel} · posao #${view.id}`}
+      status={takenByOther ? "Već dodijeljen" : linked ? "Iz e-maila" : "Novi poziv"}
+      statusTone={takenByOther ? "neutral" : undefined}
+      summary={view.summary}
+      meta={
+        failure ? (
+          <span role="alert" className="flex items-start gap-1 text-accent-red">
+            <MaterialIcon name="error" size="sm" className="mt-0.5" />
+            {failure.message}
+          </span>
+        ) : (
+          `Dobivate ${view.netMeurc} mEURC · ${view.distanceLabel}`
+        )
+      }
+      action={
+        takenByOther ? null : (
+          <Button variant="secondary" onClick={onAccept} aria-disabled={pending || undefined} aria-live="polite">
+            {pending ? "Potvrđujem…" : "Prihvati posao"}
+          </Button>
+        )
+      }
     />
   );
 }
 
-function AssignedCard({ job }: { job: AssessorJob }) {
-  const submitted = job.status === "Izvještaj predan";
+const ASSIGNED_STATUS: Record<string, string> = { ASSIGNED: "Dodijeljen", REPORT_SUBMITTED: "Izvještaj predan" };
+
+function AssignedCard({ job }: { job: AssignedJob }) {
+  const category = ASSET_CATEGORIES[job.category];
+  const net = splitPayout(Number(formatUnits(BigInt(job.price), MEURC_DECIMALS))).net;
   return (
     <JobCard
-      icon={job.icon}
-      title={job.title}
-      subtitle={`${job.location} · posao #${job.id}`}
-      status={job.status}
-      summary={job.summary}
-      meta={submitted ? `Isplata najkasnije za ${job.payoutWithin}` : `Rok za izvještaj ${job.reportDeadlineLeft}`}
+      icon={category?.icon ?? "help"}
+      title={category?.label ?? "Posao"}
+      subtitle={`posao #${job.onChainJobId}`}
+      status={ASSIGNED_STATUS[job.status] ?? job.status}
+      summary={job.publicSummary}
+      meta={`Dobivate ${net} mEURC`}
       action={
         <Button variant="secondary" asChild>
-          <Link href={`/assessor/jobs/${job.id}/report`}>{submitted ? "Pogledaj detalje" : "Predaj izvještaj"}</Link>
+          <Link href={`/assessor/jobs/${job.onChainJobId}`}>Otvori posao</Link>
         </Button>
       }
     />
@@ -117,13 +119,25 @@ function AssignedCard({ job }: { job: AssessorJob }) {
 }
 
 /** Figma "Ponuđeni poslovi" (36:1018) content; mobile layout per "Mobile 480" (46:2338). */
-export function OffersBoard() {
+export function OffersBoard({
+  offers: allOffers,
+  assigned,
+  linkedJob,
+}: {
+  offers: AssessorOffer[];
+  assigned: AssignedJob[];
+  /** `?job=<id>` from the Matcher offer e-mail. */
+  linkedJob?: string;
+}) {
   const [tab, setTab] = React.useState<OffersTab>("offered");
   const [query, setQuery] = React.useState("");
 
-  const offered = OFFERED_JOBS.filter((j) => matches(j, query));
-  const active = ASSIGNED_JOBS.filter((j) => matches(j, query));
-  const done = COMPLETED_JOBS.filter((j) => matches(j, query));
+  const focused = focusOffers(allOffers, linkedJob);
+  const offered = focused.offers.filter((o) =>
+    matches(`${o.categoryLabel} ${o.publicSummary} #${o.onChainJobId}`, query)
+  );
+  const active = assigned.filter((j) => matches(`${j.publicSummary} #${j.onChainJobId}`, query));
+  const done = COMPLETED_JOBS.filter((j) => matches(`${j.title} ${j.location} ${j.summary} #${j.id}`, query));
   const p = ASSESSOR_PROFILE;
 
   return (
@@ -140,7 +154,7 @@ export function OffersBoard() {
 
       <div className="flex w-full items-center gap-1 lg:border-b lg:border-hairline-soft lg:pb-3">
         <FilterTabs className="w-auto flex-1">
-          <FilterTab label="Ponuđeni" count={OFFERED_JOBS.length} active={tab === "offered"} onClick={() => setTab("offered")} />
+          <FilterTab label="Ponuđeni" count={allOffers.length} active={tab === "offered"} onClick={() => setTab("offered")} />
           <FilterTab
             label={
               <>
@@ -148,7 +162,7 @@ export function OffersBoard() {
                 <span className="hidden lg:inline">Moji aktivni</span>
               </>
             }
-            count={ASSIGNED_JOBS.length}
+            count={assigned.length}
             active={tab === "active"}
             onClick={() => setTab("active")}
           />
@@ -163,12 +177,11 @@ export function OffersBoard() {
         />
       </div>
 
-      <Callout tone="warning" title="Posao #1046 je već dodijeljen">
-        <span className="lg:hidden">Drugi procjenitelj bio je brži. Iznos vam nije naplaćen.</span>
-        <span className="hidden lg:inline">
-          Drugi procjenitelj potvrdio je transakciju prije vas. Iznos vam nije naplaćen, platili ste samo gas.
-        </span>
-      </Callout>
+      {focused.missing ? (
+        <Callout tone="warning" title={`Posao #${focused.missing} više nije dostupan`}>
+          Drugi procjenitelj prihvatio ga je prvi ili je poziv istekao.
+        </Callout>
+      ) : null}
 
       <div className="hidden w-full gap-4 lg:grid lg:grid-cols-4">
         <StatTile label="Certifikat" value="Aktivan" hint={`${p.credentialShortCategories} · vrijedi do ${p.credentialValidUntil}`} />
@@ -185,15 +198,15 @@ export function OffersBoard() {
         <>
           <GroupTitle title="Novi pozivi" count={offered.length} />
           <JobGrid empty="Nema poziva koji odgovaraju pretrazi.">
-            {offered.map((job) => (
-              <OfferCard key={job.id} job={job} />
+            {offered.map((offer) => (
+              <OfferCard key={offer.onChainJobId} offer={offer} linked={String(offer.onChainJobId) === linkedJob} />
             ))}
           </JobGrid>
           <div className="hidden w-full flex-col gap-6 lg:flex">
             <GroupTitle title="Moji aktivni poslovi" count={active.length} />
             <JobGrid empty="Nema aktivnih poslova koji odgovaraju pretrazi.">
               {active.map((job) => (
-                <AssignedCard key={job.id} job={job} />
+                <AssignedCard key={job.onChainJobId} job={job} />
               ))}
             </JobGrid>
           </div>
@@ -205,7 +218,7 @@ export function OffersBoard() {
           <GroupTitle title="Moji aktivni poslovi" count={active.length} />
           <JobGrid empty="Nema aktivnih poslova koji odgovaraju pretrazi.">
             {active.map((job) => (
-              <AssignedCard key={job.id} job={job} />
+              <AssignedCard key={job.onChainJobId} job={job} />
             ))}
           </JobGrid>
         </>

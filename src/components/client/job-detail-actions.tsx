@@ -11,12 +11,16 @@ import {
   DialogTitle,
   MaterialIcon,
 } from "@/components/ui";
+import { useRouter } from "next/navigation";
 import { usePublicClient, useWalletClient } from "wagmi";
+import { formatCountdown } from "@/components/assessor/logic";
 import { Callout } from "@/components/domain";
 import { getConfiguredJobMarketAddress, jobMarketAbi } from "@/lib/job-market";
 import { cn } from "@/lib/utils";
 import { syncJobStatusAction } from "@/server/actions/jobs";
-import { fieldControlClass } from "./parts";
+import { advanceJobWavesAction } from "@/server/actions/matcher";
+import { acceptWindowState, matchingProgress } from "./data";
+import { WaveIndicator, fieldControlClass } from "./parts";
 
 /** Top Bar secondary action: copies the Job URL. Tertiary-styled on mobile per Figma 61:3021. */
 export function CopyJobLinkButton() {
@@ -212,12 +216,114 @@ export function CancelJobButton({ jobId, escrowLabel }: { jobId: string; escrowL
       <Button type="button" variant="secondary" onClick={cancel} aria-disabled={state === "pending" || undefined}>
         {state === "pending" ? "Otkazujem…" : `Otkaži posao i vrati ${escrowLabel}`}
       </Button>
-      {error ? (
-        <p role="alert" className="flex items-start gap-1 type-caption-sm text-accent-red">
-          <MaterialIcon name="error" size="sm" className="mt-0.5" />
-          {error}
-        </p>
-      ) : null}
+      <ErrorLine error={error} />
+    </div>
+  );
+}
+
+function ErrorLine({ error }: { error: string | null }) {
+  return error ? (
+    <p role="alert" className="flex items-start gap-1 type-caption-sm text-accent-red">
+      <MaterialIcon name="error" size="sm" className="mt-0.5" />
+      {error}
+    </p>
+  ) : null;
+}
+
+const WAVE_REFRESH_MS = 15_000;
+
+/**
+ * Open Job: shows the Matcher wave and asks the server to advance it while the page is open
+ * (request-driven per ADR 0001). Re-renders the page once the Job leaves Open (e.g. accepted).
+ */
+export function LiveWaveIndicator({ jobId, initialWave }: { jobId: string; initialWave: number }) {
+  const router = useRouter();
+  const [wave, setWave] = React.useState(initialWave);
+
+  React.useEffect(() => {
+    const t = window.setInterval(async () => {
+      const result = await advanceJobWavesAction(Number(jobId)).catch(() => null);
+      if (!result?.ok) return;
+      setWave(result.wave);
+      if (result.status !== "OPEN") router.refresh();
+    }, WAVE_REFRESH_MS);
+    return () => window.clearInterval(t);
+  }, [jobId, router]);
+
+  const { current, note } = matchingProgress(wave);
+  return <WaveIndicator current={current} note={note} />;
+}
+
+/** Open Job past `acceptDeadline`: `JobMarket.expireJob` refunds the full escrow, then the status is synced. */
+export function ExpireJobButton({
+  jobId,
+  acceptDeadline,
+  escrowLabel,
+}: {
+  jobId: string;
+  acceptDeadline: number;
+  escrowLabel: string;
+}) {
+  const router = useRouter();
+  const publicClient = usePublicClient();
+  const { data: walletClient } = useWalletClient();
+  const [now, setNow] = React.useState(() => Math.floor(Date.now() / 1000));
+  const [pending, setPending] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const { expirable, secondsLeft } = acceptWindowState(acceptDeadline, now);
+
+  React.useEffect(() => {
+    if (expirable) return;
+    const t = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => window.clearInterval(t);
+  }, [expirable]);
+
+  const expire = async () => {
+    if (pending) return;
+    const jobMarket = getConfiguredJobMarketAddress();
+    if (!walletClient || !publicClient || !jobMarket) {
+      setError("Spojite novčanik na podržanu mrežu.");
+      return;
+    }
+    setPending(true);
+    setError(null);
+    try {
+      const { request } = await publicClient.simulateContract({
+        address: jobMarket,
+        abi: jobMarketAbi,
+        functionName: "expireJob",
+        args: [BigInt(jobId)],
+        account: walletClient.account,
+      });
+      const hash = await walletClient.writeContract(request);
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      if (receipt.status !== "success") throw new Error("Transakcija expireJob nije uspjela.");
+      await syncJobStatusAction(Number(jobId));
+      router.refresh();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message.includes("AcceptWindowOpen") ? "Rok za prihvaćanje još nije istekao." : message);
+      setPending(false);
+    }
+  };
+
+  if (!expirable) {
+    return (
+      <p className="type-caption-sm text-mute">
+        Ako nitko ne prihvati za {formatCountdown(secondsLeft)}, možete pokrenuti povrat {escrowLabel}.
+      </p>
+    );
+  }
+
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <Callout tone="warning" title="Nitko nije prihvatio posao na vrijeme">
+        Pokrenite istek posla i {escrowLabel} vraća vam se u cijelosti.
+      </Callout>
+      <Button type="button" onClick={expire} aria-disabled={pending || undefined}>
+        {pending ? "Pokrećem povrat…" : `Istekni posao i vrati ${escrowLabel}`}
+      </Button>
+      <ErrorLine error={error} />
     </div>
   );
 }

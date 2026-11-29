@@ -2,7 +2,11 @@
  * Pure Assessor-side logic (validation, bitmasks, fee split, payout stats).
  * Kept free of React so it can be unit-tested in Vitest's node environment.
  */
+import { formatUnits } from "viem";
 import { z } from "zod";
+import { ASSET_CATEGORIES } from "@/components/domain";
+import { MEURC_DECIMALS } from "@/lib/meurc";
+import type { AssessorOffer } from "@/server/matcher";
 import { ASSESSOR_CATEGORIES, type Payout } from "./data";
 
 /* ------------------------------------------------------------------ Fees */
@@ -239,4 +243,39 @@ export function payoutsToCsv(payouts: readonly Payout[]): string {
 export function formatCountdown(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Job Card copy for a Matcher offer (`listAssessorOffersAction`). */
+export function toOfferView(offer: AssessorOffer) {
+  return {
+    id: String(offer.onChainJobId),
+    icon: ASSET_CATEGORIES[offer.category]?.icon ?? "help",
+    title: offer.categoryLabel,
+    summary: offer.publicSummary,
+    netMeurc: Number(formatUnits(BigInt(offer.netPayout), MEURC_DECIMALS)),
+    distanceLabel: offer.distanceKm === null ? "udaljenost nepoznata" : `~${Math.round(offer.distanceKm)} km`,
+    waveLabel: offer.openToAll ? `val ${offer.wave} · otvoreno svima` : `val ${offer.wave}`,
+  };
+}
+
+const ACCEPT_JOB_REVERTS: Record<string, string> = {
+  JobNotOpen: "Drugi procjenitelj potvrdio je transakciju prije vas. Iznos vam nije naplaćen, platili ste samo gas.",
+  AcceptWindowClosed: "Rok za prihvaćanje ovog posla je istekao.",
+  NotInvited: "Još niste pozvani u trenutnom valu.",
+  NotEligibleAssessor: "Vaš certifikat ne pokriva ovu kategoriju ili je opozvan.",
+};
+
+/** Maps a decoded `JobMarket.acceptJob` revert (by error name in the viem message) to Croatian copy. */
+export function acceptJobErrorMessage(err: unknown): { takenByOther: boolean; message: string } {
+  const text = err instanceof Error ? err.message : String(err);
+  const name = Object.keys(ACCEPT_JOB_REVERTS).find((n) => text.includes(n));
+  return { takenByOther: name === "JobNotOpen", message: name ? ACCEPT_JOB_REVERTS[name] : text };
+}
+
+/** E-mail link `?job=<id>`: that offer goes first; `missing` names it when it is no longer offered. */
+export function focusOffers<T extends { onChainJobId: number }>(offers: T[], jobParam: string | undefined) {
+  if (!jobParam) return { offers, missing: null };
+  const linked = offers.find((o) => String(o.onChainJobId) === jobParam);
+  if (!linked) return { offers, missing: jobParam };
+  return { offers: [linked, ...offers.filter((o) => o !== linked)], missing: null };
 }
