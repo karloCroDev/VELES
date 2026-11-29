@@ -181,6 +181,11 @@ export function assessorSecretStorageKey(address: string): string {
   return `veles:assessorSecret:${address.toLowerCase()}`;
 }
 
+/** localStorage key of a sent `register` tx hash not yet recorded by the server (survives reloads). */
+export function registerTxStorageKey(address: string): string {
+  return `veles:assessorRegisterTx:${address.toLowerCase()}`;
+}
+
 export interface AssessorBackup {
   assessorSecret: string;
   credential: IssuedAssessorCredential | null;

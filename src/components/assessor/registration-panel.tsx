@@ -8,8 +8,26 @@ import { Callout, SectionCard } from "@/components/domain";
 import type { IssuedAssessorCredential } from "@/lib/assessor-credential";
 import { assessorRegistryAbi, getConfiguredAssessorRegistryAddress } from "@/lib/assessor-registry";
 import { recordAssessorRegistrationAction } from "@/server/actions/assessors";
-import { assessorBackupJson, assessorSecretStorageKey, parseAssessorBackup, registerArgs } from "./logic";
+import { assessorBackupJson, assessorSecretStorageKey, parseAssessorBackup, registerArgs, registerTxStorageKey } from "./logic";
 import { SecretBox, Stepper, TxLink, downloadTextFile, type StepItem } from "./ui";
+
+function storedRegisterTx(address: string): string | null {
+  try {
+    return localStorage.getItem(registerTxStorageKey(address));
+  } catch {
+    return null;
+  }
+}
+
+/** Stores (or with `null` clears) the sent `register` tx hash; storage may be unavailable. */
+function rememberRegisterTx(address: string, hash: string | null) {
+  try {
+    if (hash) localStorage.setItem(registerTxStorageKey(address), hash);
+    else localStorage.removeItem(registerTxStorageKey(address));
+  } catch {
+    // Without storage the "Ponovno spremi registraciju" button still covers this session.
+  }
+}
 
 type RegistrationState = "ready" | "proving" | "submitting" | "registered";
 
@@ -56,16 +74,26 @@ export function RegistrationPanel({
 
   const registered = state === "registered" || onChain?.active === true;
 
-  const saveRegistration = async (hash: `0x${string}`) => {
+  const saveRegistration = React.useCallback(async (hash: `0x${string}`) => {
     const saved = await recordAssessorRegistrationAction(hash);
     if (!saved.ok) {
       setUnsaved(hash);
       throw new Error(`Registracija je na lancu, ali spremanje nije uspjelo: ${saved.error}`);
     }
+    if (address) rememberRegisterTx(address, null);
     setUnsaved(null);
     setError(null);
+    setTxHash(hash);
     setState("registered");
-  };
+  }, [address]);
+
+  // A reload between sending `register` and the server recording it would otherwise leave the
+  // Assessor active on chain but invisible to the Matcher: retry the stored hash once per load.
+  React.useEffect(() => {
+    if (!address) return;
+    const stored = storedRegisterTx(address);
+    if (stored) saveRegistration(stored as `0x${string}`).catch((err: Error) => setError(err.message));
+  }, [address, saveRegistration]);
 
   const onImport = async (file: File) => {
     try {
@@ -104,9 +132,12 @@ export function RegistrationPanel({
         account: address,
         chain: walletClient.chain,
       });
+      rememberRegisterTx(address, hash);
       const receipt = await publicClient.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("Transakcija register nije uspjela.");
-      setTxHash(hash);
+      if (receipt.status !== "success") {
+        rememberRegisterTx(address, null);
+        throw new Error("Transakcija register nije uspjela.");
+      }
       await saveRegistration(hash);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
