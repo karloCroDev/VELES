@@ -1,6 +1,18 @@
 # VELES (ProcjenaLink)
 
+> **Certificirana procjena štete na vozilima i plovilima, bez posrednika i bez otkrivanja osobnih podataka.** VELES spaja vlasnike s najbližim certificiranim procjeniteljem. Certifikati i vlasništvo dokazuju se zero-knowledge dokazima, a isplata ide preko escrowa na Ethereumu.
+
 Decentralizirana platforma koja **izravno spaja nezavisne certificirane procjenitelje šteta** s vlasnicima vozila i plovila kojima treba procjena štete. Radi na Ethereum **Sepolia** testnetu.
+
+## Linkovi
+
+| | |
+|---|---|
+| 🎥 **Loom video** | https://www.loom.com/share/74ff755435f94bce8f08c81e3b2aee52 |
+| 📊 **Prezentacija** | _TODO: link na prezentaciju_ |
+| 🎨 **Figma dizajn** | https://www.figma.com/design/mrpzucuspnATzz4xnJfLru/hackathon-web-3-app?node-id=28-258&t=T1z2VFF71PqzbBN9-1 |
+| 💻 **Kod** | Cijeli kod je u ovom repozitoriju (frontend, backend, pametni ugovori, ZK krugovi). |
+| 📄 **Demo scenarij** | [docs/demo-scenario.md](./docs/demo-scenario.md) |
 
 ## O čemu se radi
 
@@ -52,6 +64,14 @@ Sporedni ishodi: `Cancelled` (klijent otkaže), `Expired` (nitko ne prihvati), `
 | **zod + react-hook-form** | Validacija ulaza na granici klijent–server i u formama s jednom shemom. |
 | **Vitest** | Brzi testovi za server, API rute i generiranje ZK dokaza u istom TypeScript okruženju. |
 | **Vercel** | Deploy Next.js aplikacije bez konfiguracije servera. |
+
+## AI alati
+
+Tijekom razvoja koristili smo ove AI alate:
+
+- **Claude Code**
+- **Antigravity**
+- **OpenCode** (preko OpenRouter kredita)
 
 ## Pametni ugovori (Sepolia)
 
