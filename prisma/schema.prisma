@@ -18,6 +18,7 @@ model Session {
 /// Approved Assessor: contact details for the Client after assignment, base location for the Matcher.
 model Assessor {
   id                 String    @id @default(cuid())
+  /// EIP-55 checksummed (viem `getAddress`), the canonical form of every address column.
   walletAddress      String    @unique
   commitmentHash     String    @unique
   name               String

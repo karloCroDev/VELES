@@ -1,5 +1,5 @@
 import type { Assessor, AssessorApplication } from "@prisma/client";
-import { isAddressEqual, isHash, parseEventLogs } from "viem";
+import { getAddress, isAddressEqual, isHash, parseEventLogs } from "viem";
 import { z } from "zod";
 import { ASSET_CATEGORIES } from "@/lib/asset-categories";
 import { encodeAssessorName, hashLicence, type IssuedAssessorCredential } from "@/lib/assessor-credential";
@@ -300,7 +300,7 @@ export async function recordAssessorRevocation(token: string | null | undefined,
   await requireSuperAdmin(token, "AssessorRegistry");
   const { hash, event } = await registryEvent(txHash, "AssessorRevoked");
   return prisma.assessor.update({
-    where: { walletAddress: event.args.assessor },
+    where: { walletAddress: getAddress(event.args.assessor) },
     data: { active: false, revocationTxHash: hash, revocationReason: event.args.reason, revokedAt: new Date() },
   });
 }
@@ -322,7 +322,7 @@ export async function listEligibleAssessors(category: number): Promise<Assessor[
         address: registry,
         abi: assessorRegistryAbi,
         functionName: "isEligible",
-        args: [a.walletAddress as `0x${string}`, bit],
+        args: [getAddress(a.walletAddress), bit],
       })
     )
   );
@@ -350,7 +350,7 @@ export async function listAssessors(token: string | null | undefined): Promise<A
   const registry = getAssessorRegistryAddress();
   return Promise.all(
     rows.map(async (row) => {
-      const walletAddress = row.walletAddress as `0x${string}`;
+      const walletAddress = getAddress(row.walletAddress);
       const record = await client.readContract({
         address: registry,
         abi: assessorRegistryAbi,

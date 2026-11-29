@@ -1,4 +1,4 @@
-import { formatUnits, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
+import { formatUnits, getAddress, isAddressEqual, isHash, parseEventLogs, zeroAddress } from "viem";
 import { z } from "zod";
 import type { Job } from "@prisma/client";
 import { formatMeurc, type ClientJob, type JobStatus as ClientJobStatus } from "@/components/client/data";
@@ -87,7 +87,7 @@ export async function readAndSyncJob(onChainJobId: number) {
     args: [BigInt(onChainJobId)],
   });
   const status = JOB_STATUSES[job.status];
-  const assessorAddress = job.assessor === zeroAddress ? null : job.assessor;
+  const assessorAddress = job.assessor === zeroAddress ? null : getAddress(job.assessor);
   await prisma.job.updateMany({ where: { onChainJobId }, data: { status, assessorAddress } });
   return { ...job, status, assessorAddress };
 }

@@ -1,4 +1,4 @@
-import { isAddressEqual } from "viem";
+import { getAddress, isAddressEqual } from "viem";
 import type { JobStatus } from "@/lib/job-market";
 import { prisma } from "@/server/db";
 import { readAndSyncJob } from "@/server/jobs";
@@ -87,9 +87,7 @@ export async function getAssignedAssessorContact(
   if (!onChain.assessorAddress) {
     throw new JobAccessDeniedError("The Job has no assigned Assessor yet");
   }
-  const assessor = await prisma.assessor.findFirst({
-    where: { walletAddress: { equals: onChain.assessorAddress, mode: "insensitive" } },
-  });
+  const assessor = await prisma.assessor.findUnique({ where: { walletAddress: getAddress(onChain.assessorAddress) } });
   if (!assessor) throw new JobNotFoundError("Assigned Assessor is not on record");
   return { walletAddress: assessor.walletAddress, name: assessor.name, email: assessor.email, phone: assessor.phone };
 }
