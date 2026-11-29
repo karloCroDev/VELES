@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAddress } from "viem";
 import {
-  ASSESSOR_APPLICATIONS,
-  CERTIFIED_ASSESSORS,
   OWNERSHIP_CREDENTIALS,
   REGISTRY_CATEGORIES,
   SAVED_PLATFORM_SETTINGS,
@@ -12,6 +10,7 @@ import {
   TREASURY_ADDRESS_ERROR,
   WINDOW_PRESETS,
   analyzePlatformSettings,
+  assessorStatus,
   computeDisputeSplit,
   describeCriteria,
   formatFeeBps,
@@ -187,21 +186,10 @@ describe("dates, reasons and Registry inputs", () => {
 describe("fixtures", () => {
   it("use valid EVM addresses", () => {
     const addresses = [
-      ...ASSESSOR_APPLICATIONS.map((a) => a.walletAddress),
-      ...CERTIFIED_ASSESSORS.map((a) => a.walletAddress),
       ...OWNERSHIP_CREDENTIALS.map((c) => c.clientAddress),
       SAVED_PLATFORM_SETTINGS.treasury,
     ];
     for (const address of addresses) expect(isAddress(address, { strict: false }), address).toBe(true);
-  });
-
-  it("match the Figma tab counters", () => {
-    expect(ASSESSOR_APPLICATIONS.filter((a) => a.status === "pending")).toHaveLength(4);
-    expect(ASSESSOR_APPLICATIONS.filter((a) => a.status === "approved")).toHaveLength(6);
-    expect(ASSESSOR_APPLICATIONS.filter((a) => a.status === "rejected")).toHaveLength(1);
-    expect(CERTIFIED_ASSESSORS.filter((a) => a.status !== "revoked")).toHaveLength(6);
-    expect(CERTIFIED_ASSESSORS.filter((a) => a.status === "expiring")).toHaveLength(1);
-    expect(CERTIFIED_ASSESSORS.filter((a) => a.status === "revoked")).toHaveLength(1);
   });
 
   it("cover all 14 Credential categories in bit order", () => {
@@ -214,5 +202,28 @@ describe("csv export", () => {
   it("escapes separators and keeps diacritics", () => {
     const csv = toCsv(["Ime", "Kategorije"], [["Ivana Horvat", "Osobni, teretna"]]);
     expect(csv).toBe('﻿Ime,Kategorije\r\nIvana Horvat,"Osobni, teretna"');
+  });
+});
+
+describe("Assessor status", () => {
+  const now = 1_800_000_000;
+  const day = 86_400;
+  const base = { active: true, revokedAt: null, expiry: now + 90 * day };
+
+  it("is unregistered until the register receipt is recorded", () => {
+    expect(assessorStatus({ ...base, active: false, expiry: 0 }, now)).toBe("unregistered");
+  });
+
+  it("is active with a Credential valid for more than 30 days", () => {
+    expect(assessorStatus(base, now)).toBe("active");
+  });
+
+  it("is expiring within 30 days and expired afterwards", () => {
+    expect(assessorStatus({ ...base, expiry: now + 29 * day }, now)).toBe("expiring");
+    expect(assessorStatus({ ...base, expiry: now - 1 }, now)).toBe("expired");
+  });
+
+  it("is revoked once a revocation is recorded", () => {
+    expect(assessorStatus({ ...base, active: false, revokedAt: "2026-11-29T00:00:00.000Z" }, now)).toBe("revoked");
   });
 });

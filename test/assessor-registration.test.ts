@@ -7,6 +7,7 @@ import { SuperAdminRequiredError } from "@/server/registry";
 import {
   approveAssessorApplication,
   getOwnAssessorApplication,
+  listAssessors,
   listEligibleAssessors,
   recordAssessorRegistration,
   recordAssessorRevocation,
@@ -163,6 +164,20 @@ describe("Assessor registration sync", () => {
     expect(plovilo.map((a) => a.walletAddress)).toEqual([ASSESSOR.address]);
     expect(plovilo[0]).toMatchObject({ latitude: 45.8128, longitude: 15.9452, categories: CATEGORIES });
     expect(await listEligibleAssessors(1)).toEqual([]);
+  });
+
+  it("lists Assessors with their on-chain Credential for Super Admins only", async () => {
+    await expect(listAssessors(tokens.assessor)).rejects.toBeInstanceOf(SuperAdminRequiredError);
+    const mine = (await listAssessors(tokens.admin)).find((a) => a.walletAddress === ASSESSOR.address);
+    expect(mine).toMatchObject({
+      name: "Ivan Horvat",
+      email: "ivan.horvat@example.hr",
+      categories: CATEGORIES,
+      active: true,
+      revokedAt: null,
+      onChain: { active: true, completedJobs: 0, disputedJobs: 0, missedJobs: 0 },
+    });
+    expect(mine!.onChain.expiry).toBeGreaterThan(Date.now() / 1000);
   });
 });
 
