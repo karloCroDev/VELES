@@ -120,3 +120,33 @@ model AssessorApplication {
   @@index([walletAddress])
   @@index([status])
 }
+
+/// Matcher wave published for a Job via `JobMarket.publishWave` (1: <= 20 km, 2: <= 50 km, 3: open to all).
+model JobWave {
+  id           String   @id @default(cuid())
+  onChainJobId Int
+  wave         Int
+  /// Cumulative StandardMerkleTree root over `["uint256","address"]` leaves (zero hash when empty).
+  inviteRoot   String
+  openToAll    Boolean
+  /// Null while the `publishWave` transaction is in flight (the row claims the wave).
+  txHash       String?
+  publishedAt  DateTime
+
+  @@unique([onChainJobId, wave])
+}
+
+/// Assessor invited to a Job by the Matcher, with the wave that first invited them.
+model JobInvite {
+  id              String    @id @default(cuid())
+  onChainJobId    Int
+  assessorAddress String
+  wave            Int
+  /// Haversine distance from the Assessor's base location; null when the Job location was not geocoded.
+  distanceKm      Float?
+  emailedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([onChainJobId, assessorAddress])
+  @@index([assessorAddress])
+}
