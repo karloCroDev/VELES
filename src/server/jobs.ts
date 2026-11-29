@@ -9,6 +9,7 @@ import { MEURC_DECIMALS } from "@/lib/meurc";
 import { geocode } from "@/server/adapters/nominatim";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
+import { advanceJobWaves } from "@/server/matcher";
 import { requireAuthSession } from "@/server/siwe-session";
 
 /** Encrypted description + photos (10 × 10 MB JPG/PNG, base64-inflated) must fit. */
@@ -69,6 +70,8 @@ export async function recordPostedJob(
       longitude: point?.lon ?? null,
     },
   });
+  // Wave 1; a Matcher failure must not lose the recorded Job, later requests retry the wave.
+  await advanceJobWaves(onChainJobId).catch((err) => console.error(`Matcher wave for Job ${onChainJobId} failed`, err));
   return { onChainJobId, status: job.status, price: job.price };
 }
 
