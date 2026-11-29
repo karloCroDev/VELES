@@ -92,10 +92,12 @@ contract AssessorRegistryTest is Test {
     function test_IsEligibleFollowsCategoryBitmaskAndExpiry() public {
         assertFalse(registry.isEligible(assessor, 0));
         _register();
-        // CATEGORIES = 9 = bits 0 and 3.
+        // CATEGORIES = 0b10_0000_1001 = bits 0, 3 and 9 (9 = jedrilica, above one byte).
         assertTrue(registry.isEligible(assessor, 0));
         assertTrue(registry.isEligible(assessor, 3));
+        assertTrue(registry.isEligible(assessor, 9));
         assertFalse(registry.isEligible(assessor, 1));
+        assertFalse(registry.isEligible(assessor, 8));
         assertFalse(registry.isEligible(assessor, 13));
         vm.warp(F.EXPIRY);
         assertFalse(registry.isEligible(assessor, 0));

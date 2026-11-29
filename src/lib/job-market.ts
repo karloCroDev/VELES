@@ -29,11 +29,23 @@ const jobTuple = {
     { name: "descriptionHash", type: "bytes32" },
     { name: "descriptionCid", type: "string" },
     { name: "publicSummary", type: "string" },
+    { name: "assessor", type: "address" },
+    { name: "acceptDeadline", type: "uint256" },
+    { name: "inviteRoot", type: "bytes32" },
+    { name: "openToAll", type: "bool" },
   ],
 } as const;
 
 export const jobMarketAbi = [
   { type: "function", name: "SUPER_ADMIN", inputs: [], outputs: [{ name: "", type: "bytes32" }], stateMutability: "view" },
+  { type: "function", name: "MATCHER", inputs: [], outputs: [{ name: "", type: "bytes32" }], stateMutability: "view" },
+  {
+    type: "function",
+    name: "ACCEPT_WINDOW",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256" }],
+    stateMutability: "view",
+  },
   {
     type: "function",
     name: "hasRole",
@@ -89,6 +101,63 @@ export const jobMarketAbi = [
     inputs: [{ name: "jobId", type: "uint256" }],
     outputs: [],
     stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "publishWave",
+    inputs: [
+      { name: "jobId", type: "uint256" },
+      { name: "inviteRoot", type: "bytes32" },
+      { name: "openToAll", type: "bool" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "acceptJob",
+    inputs: [
+      { name: "jobId", type: "uint256" },
+      { name: "proof", type: "bytes32[]" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "expireJob",
+    inputs: [{ name: "jobId", type: "uint256" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "event",
+    name: "WavePublished",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "inviteRoot", type: "bytes32", indexed: false },
+      { name: "openToAll", type: "bool", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "JobAccepted",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "assessor", type: "address", indexed: true },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "JobExpired",
+    inputs: [
+      { name: "jobId", type: "uint256", indexed: true },
+      { name: "client", type: "address", indexed: true },
+      { name: "refund", type: "uint256", indexed: false },
+    ],
+    anonymous: false,
   },
   {
     type: "event",

@@ -84,7 +84,21 @@ beforeAll(async () => {
   const registry = await getRegistryPublicKey(REGISTRY_KEY);
   meurc = await deploy("MockEURC");
   const verifier = await deploy("OwnershipCredentialVerifier");
-  jobMarket = await deploy("JobMarket", [meurc, verifier, BigInt(registry.ax), BigInt(registry.ay), SUPER_ADMIN.address]);
+  // Real verifier, but no Assessor registration here: posting only needs the registry address.
+  const assessorRegistry = await deploy("AssessorRegistry", [
+    await deploy("AssessorCredentialVerifier"),
+    0n,
+    0n,
+    SUPER_ADMIN.address,
+  ]);
+  jobMarket = await deploy("JobMarket", [
+    meurc,
+    verifier,
+    assessorRegistry,
+    BigInt(registry.ax),
+    BigInt(registry.ay),
+    SUPER_ADMIN.address,
+  ]);
 
   vi.stubEnv("CHAIN_ID", "31337");
   vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);
