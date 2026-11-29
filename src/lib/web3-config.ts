@@ -40,6 +40,23 @@ export function isSupportedChainId(
   return chainId === ANVIL_CHAIN_ID || chainId === SEPOLIA_CHAIN_ID;
 }
 
+export function getConfiguredAnvilRpcUrl(): string {
+  if (Number(process.env.NEXT_PUBLIC_CHAIN_ID) === SEPOLIA_CHAIN_ID) {
+    return ANVIL_DEFAULT_RPC_URL;
+  }
+  return process.env.NEXT_PUBLIC_RPC_URL?.trim() || ANVIL_DEFAULT_RPC_URL;
+}
+
+export function getConfiguredSepoliaRpcUrl(): string {
+  const explicit = process.env.NEXT_PUBLIC_SEPOLIA_RPC_URL?.trim();
+  if (explicit) return explicit;
+  if (Number(process.env.NEXT_PUBLIC_CHAIN_ID) === SEPOLIA_CHAIN_ID) {
+    const rpc = process.env.NEXT_PUBLIC_RPC_URL?.trim();
+    if (rpc) return rpc;
+  }
+  return SEPOLIA_DEFAULT_RPC_URL;
+}
+
 export function getChainMetadata(
   chainId: number | undefined | null
 ): ChainMetadata {
@@ -48,7 +65,7 @@ export function getChainMetadata(
       id: ANVIL_CHAIN_ID,
       name: "Anvil Local",
       isSupported: true,
-      rpcUrl: process.env.NEXT_PUBLIC_RPC_URL || ANVIL_DEFAULT_RPC_URL,
+      rpcUrl: getConfiguredAnvilRpcUrl(),
       blockExplorerUrl: null,
     };
   }
@@ -58,7 +75,7 @@ export function getChainMetadata(
       id: SEPOLIA_CHAIN_ID,
       name: "Sepolia Testnet",
       isSupported: true,
-      rpcUrl: SEPOLIA_DEFAULT_RPC_URL,
+      rpcUrl: getConfiguredSepoliaRpcUrl(),
       blockExplorerUrl: "https://sepolia.etherscan.io",
     };
   }
@@ -129,9 +146,8 @@ export function buildSiweMessageParams(params: {
 }
 
 export function createVelesWagmiConfig() {
-  const anvilRpcUrl =
-    process.env.NEXT_PUBLIC_RPC_URL || ANVIL_DEFAULT_RPC_URL;
-  const sepoliaRpcUrl = SEPOLIA_DEFAULT_RPC_URL;
+  const anvilRpcUrl = getConfiguredAnvilRpcUrl();
+  const sepoliaRpcUrl = getConfiguredSepoliaRpcUrl();
 
   return createConfig({
     chains: SUPPORTED_CHAINS,

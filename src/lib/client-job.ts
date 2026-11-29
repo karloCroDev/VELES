@@ -49,7 +49,7 @@ export interface JobAssessor {
 export interface AssessmentReportFile {
   fileName: string;
   meta: string;
-  txHash: `0x${string}`;
+  txHash?: `0x${string}`;
   /** Hours left for the Client to confirm or open a dispute (72 h window). Demo fixtures only. */
   hoursToDecide?: number;
   /** On-chain `reportSubmittedAt` (unix seconds); the decision window runs from here. */
@@ -96,6 +96,8 @@ export interface ClientJob {
   reportDeadline?: number;
   /** On-chain `JobMarket.feeBps` for the payout preview. */
   feeBps?: number;
+  /** On-chain `JobMarket.autoReleaseWindow` (seconds) for the report decision countdown. */
+  autoReleaseWindow?: number;
   /** Final split once the Job is Completed. */
   settlement?: JobSettlement;
   timeline: TimelineStep[];

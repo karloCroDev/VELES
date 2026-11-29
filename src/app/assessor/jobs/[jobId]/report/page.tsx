@@ -7,8 +7,7 @@ import { escrowPayout, formatMeurc } from "@/components/assessor/logic";
 import { AssessmentReportCard } from "@/components/assessor/report-form";
 import { ReportProblemDialog } from "@/components/assessor/report-problem-dialog";
 import { DetailRow, Divider, Stepper, type StepItem } from "@/components/assessor/ui";
-import { AUTO_RELEASE_WINDOW_SECONDS } from "@/lib/job-market";
-import { readFeeBps } from "@/server/chain";
+import { readPlatformConfig } from "@/server/chain";
 import { getJobSecrets } from "@/server/job-access";
 import { readAndSyncJob } from "@/server/jobs";
 import { sessionToken } from "@/server/siwe-session";
@@ -53,7 +52,7 @@ export default async function AssessorJobReportPage({ params }: Params) {
   const reportSubmittedAt = Number(onChain.reportSubmittedAt);
 
   const category = ASSET_CATEGORIES[job.category];
-  const feeBps = await readFeeBps();
+  const { feeBps, autoReleaseWindow } = await readPlatformConfig();
   const { gross, fee, net } = escrowPayout(job.price, feeBps);
   const submitted = reportSubmittedAt > 0;
   const done = job.status === "COMPLETED";
@@ -68,7 +67,7 @@ export default async function AssessorJobReportPage({ params }: Params) {
     {
       title: "Potvrda klijenta",
       description: submitted
-        ? `Ili automatska isplata od ${formatHrTime(reportSubmittedAt + AUTO_RELEASE_WINDOW_SECONDS)}`
+        ? `Ili automatska isplata od ${formatHrTime(reportSubmittedAt + autoReleaseWindow)}`
         : "Ili automatska isplata nakon predaje",
       state: done ? "done" : submitted ? "current" : "upcoming",
     },
@@ -113,6 +112,7 @@ export default async function AssessorJobReportPage({ params }: Params) {
                 reportDeadline,
                 reportSubmittedAt,
                 reportCid: onChain.reportCid,
+                autoReleaseWindow,
               }}
             />
           </div>

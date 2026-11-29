@@ -62,13 +62,16 @@ export interface Dispute {
   reportCid: string | null;
 }
 
-/** Mirrors `JobMarket.ACCEPT_WINDOW`: a Job can be accepted until `postJob` time + this window. */
+/** Default demo value of `JobMarket.waveWindow`: delay between Matcher invite waves. */
+export const WAVE_WINDOW_SECONDS = 60;
+
+/** Default demo value of `JobMarket.acceptWindow`: a Job can be accepted until `postJob` time + this window. */
 export const ACCEPT_WINDOW_SECONDS = 5 * 60;
 
-/** Mirrors `JobMarket.REPORT_WINDOW`: the Assessment Report is due by `acceptJob` time + this window (demo for 48 h). */
+/** Default demo value of `JobMarket.reportWindow`: the Assessment Report is due by `acceptJob` time + this window (demo for 48 h). */
 export const REPORT_WINDOW_SECONDS = 3 * 60;
 
-/** Mirrors `JobMarket.AUTO_RELEASE_WINDOW`: the Client can confirm or dispute until `submitReport` time + this window (demo for 72 h). */
+/** Default demo value of `JobMarket.autoReleaseWindow`: the Client can confirm or dispute until `submitReport` time + this window (demo for 72 h). */
 export const AUTO_RELEASE_WINDOW_SECONDS = 2 * 60;
 
 /** Browser-side JobMarket address (`NEXT_PUBLIC_JOB_MARKET_ADDRESS`). */
@@ -102,15 +105,15 @@ const jobTuple = {
 export const jobMarketAbi = [
   { type: "function", name: "SUPER_ADMIN", inputs: [], outputs: [{ name: "", type: "bytes32" }], stateMutability: "view" },
   { type: "function", name: "MATCHER", inputs: [], outputs: [{ name: "", type: "bytes32" }], stateMutability: "view" },
-  {
-    type: "function",
-    name: "ACCEPT_WINDOW",
-    inputs: [],
-    outputs: [{ name: "", type: "uint256" }],
-    stateMutability: "view",
-  },
-  { type: "function", name: "REPORT_WINDOW", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
-  { type: "function", name: "AUTO_RELEASE_WINDOW", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "MAX_FEE_BPS", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "MIN_WINDOW", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "MAX_WINDOW", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "CATEGORY_COUNT", inputs: [], outputs: [{ name: "", type: "uint8" }], stateMutability: "view" },
+  { type: "function", name: "SNARK_SCALAR_FIELD", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "waveWindow", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "acceptWindow", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "reportWindow", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
+  { type: "function", name: "autoReleaseWindow", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
   { type: "function", name: "feeBps", inputs: [], outputs: [{ name: "", type: "uint256" }], stateMutability: "view" },
   { type: "function", name: "treasury", inputs: [], outputs: [{ name: "", type: "address" }], stateMutability: "view" },
   {
@@ -232,6 +235,58 @@ export const jobMarketAbi = [
     stateMutability: "nonpayable",
   },
   {
+    type: "function",
+    name: "setFee",
+    inputs: [
+      { name: "feeBps_", type: "uint256" },
+      { name: "treasury_", type: "address" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "setWindows",
+    inputs: [
+      { name: "waveWindow_", type: "uint256" },
+      { name: "acceptWindow_", type: "uint256" },
+      { name: "reportWindow_", type: "uint256" },
+      { name: "autoReleaseWindow_", type: "uint256" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "setRegistryPublicKey",
+    inputs: [
+      { name: "registryAx_", type: "uint256" },
+      { name: "registryAy_", type: "uint256" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "setCategoryPrice",
+    inputs: [
+      { name: "category", type: "uint8" },
+      { name: "price", type: "uint256" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "setCategoryPrices",
+    inputs: [
+      { name: "categories", type: "uint8[]" },
+      { name: "prices", type: "uint256[]" },
+    ],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
     type: "event",
     name: "ReportSubmitted",
     inputs: [
@@ -327,6 +382,44 @@ export const jobMarketAbi = [
     ],
     anonymous: false,
   },
+  {
+    type: "event",
+    name: "CategoryPriceSet",
+    inputs: [
+      { name: "category", type: "uint8", indexed: true },
+      { name: "price", type: "uint256", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "FeeUpdated",
+    inputs: [
+      { name: "feeBps", type: "uint256", indexed: false },
+      { name: "treasury", type: "address", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "WindowsUpdated",
+    inputs: [
+      { name: "waveWindow", type: "uint256", indexed: false },
+      { name: "acceptWindow", type: "uint256", indexed: false },
+      { name: "reportWindow", type: "uint256", indexed: false },
+      { name: "autoReleaseWindow", type: "uint256", indexed: false },
+    ],
+    anonymous: false,
+  },
+  {
+    type: "event",
+    name: "RegistryPublicKeyRotated",
+    inputs: [
+      { name: "registryAx", type: "uint256", indexed: false },
+      { name: "registryAy", type: "uint256", indexed: false },
+    ],
+    anonymous: false,
+  },
   // Custom errors the accept/expire UI decodes from simulated reverts.
   { type: "error", name: "JobNotOpen", inputs: [] },
   { type: "error", name: "AcceptWindowClosed", inputs: [] },
@@ -344,4 +437,12 @@ export const jobMarketAbi = [
   { type: "error", name: "AutoReleaseWindowClosed", inputs: [] },
   { type: "error", name: "JobNotDisputed", inputs: [] },
   { type: "error", name: "InvalidAssessorBps", inputs: [] },
+  // Custom errors of Super Admin configuration and category pricing.
+  { type: "error", name: "UnpricedCategory", inputs: [{ name: "category", type: "uint8" }] },
+  { type: "error", name: "InvalidFeeBps", inputs: [] },
+  { type: "error", name: "ZeroTreasuryAddress", inputs: [] },
+  { type: "error", name: "InvalidWindow", inputs: [] },
+  { type: "error", name: "InvalidRegistryPublicKey", inputs: [] },
+  { type: "error", name: "InvalidCategory", inputs: [{ name: "category", type: "uint8" }] },
+  { type: "error", name: "ArrayLengthMismatch", inputs: [] },
 ] as const;

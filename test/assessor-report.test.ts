@@ -26,6 +26,13 @@ describe("Assessment Report phase", () => {
     expect(reportPhase(submitted, 5_000)).toEqual({ phase: "claimable", secondsLeft: 0 });
   });
 
+  it("uses a custom on-chain autoReleaseWindow when provided", () => {
+    // 72 h production window = 259_200 seconds
+    expect(reportPhase(submitted, 1_500, 259_200)).toEqual({ phase: "awaitingClient", secondsLeft: 258_600 });
+    expect(reportPhase(submitted, 900 + 259_199, 259_200)).toEqual({ phase: "awaitingClient", secondsLeft: 1 });
+    expect(reportPhase(submitted, 900 + 259_200, 259_200)).toEqual({ phase: "claimable", secondsLeft: 0 });
+  });
+
   it("maps final statuses without a countdown", () => {
     expect(reportPhase({ ...submitted, status: "COMPLETED" }, 5_000)).toEqual({ phase: "completed", secondsLeft: 0 });
     expect(reportPhase({ ...submitted, status: "DISPUTED" }, 950)).toEqual({ phase: "disputed", secondsLeft: 0 });

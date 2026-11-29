@@ -168,6 +168,12 @@ describe("Client Assessment Report decision and missed report", () => {
     expect(reportDecisionWindow(1_000, 1_120)).toEqual({ open: false, secondsLeft: 0 });
   });
 
+  it("respects a custom on-chain autoReleaseWindow in reportDecisionWindow", () => {
+    expect(reportDecisionWindow(1_000, 1_200, 3_600)).toEqual({ open: true, secondsLeft: 3_400 });
+    expect(reportDecisionWindow(1_000, 4_599, 3_600)).toEqual({ open: true, secondsLeft: 1 });
+    expect(reportDecisionWindow(1_000, 4_600, 3_600)).toEqual({ open: false, secondsLeft: 0 });
+  });
+
   it("offers reclaimMissed only from the reportDeadline on", () => {
     expect(reclaimMissedState(2_000, 1_900)).toEqual({ reclaimable: false, secondsLeft: 100 });
     expect(reclaimMissedState(2_000, 2_000)).toEqual({ reclaimable: true, secondsLeft: 0 });

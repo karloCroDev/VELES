@@ -18,7 +18,7 @@ import {
 } from "@/server/registry";
 import { findClientJob, listClientJobs, recordPostedJob, syncJobStatus } from "@/server/jobs";
 import { POST as uploadToIpfs } from "@/app/api/ipfs/route";
-import { getRegistryPublicKey } from "@/server/registry-eddsa";
+import { getRegistryPublicKey, signOwnershipCredential } from "@/server/registry-eddsa";
 import { hashAssetIdentifier, proveOwnership } from "@/lib/ownership-credential";
 import { decryptJobPayload, encryptJobPayload } from "@/lib/job-encryption";
 import { jobMarketAbi } from "@/lib/job-market";
@@ -287,5 +287,79 @@ describe("Client posts and cancels a Job", () => {
     expect(await balance()).toBe(before + price);
     expect(await syncJobStatus(tokens.client, Number(jobId))).toBe("CANCELLED");
     expect((await findClientJob(tokens.client, String(jobId)))?.status).toBe("Otkazan");
+  });
+
+  it("accepts a real Groth16 proof signed by a rotated Registry key and rejects the old key", async () => {
+    const rotatedKeyHex = "0x" + "44".repeat(32);
+    const rotatedPublicKey = await getRegistryPublicKey(rotatedKeyHex);
+    const vinHash = await hashAssetIdentifier("WVWZZZ1JZXW000099");
+    const block = await anvil.publicClient.getBlock();
+    const expiry = Number(block.timestamp) + 365 * 24 * 3600;
+
+    const oldCred = await signOwnershipCredential({ clientAddress: CLIENT.address, category: 0, vinHash, expiry }, REGISTRY_KEY);
+    const newCred = await signOwnershipCredential({ clientAddress: CLIENT.address, category: 0, vinHash, expiry }, rotatedKeyHex);
+    const [oldProof, newProof] = await Promise.all([
+      proveOwnership(oldCred, CLIENT.address, Number(block.timestamp), ARTIFACTS),
+      proveOwnership(newCred, CLIENT.address, Number(block.timestamp), ARTIFACTS),
+    ]);
+
+    const descHash = `0x${"ab".repeat(32)}` as Hex;
+    const postArgs = (proof: typeof oldProof) =>
+      [0, BigInt(proof.vehicleCommitment), descHash, "bafytestrotation", PUBLIC_SUMMARY, { timestamp: block.timestamp, ...proof.calldata }] as const;
+
+    await send(CLIENT, { address: meurc, abi: mockEurcAbi, functionName: "approve", args: [jobMarket, price * 2n], chain: null });
+
+    // Before rotation: proof signed by the new key is rejected.
+    await expect(
+      anvil.publicClient.simulateContract({
+        account: CLIENT,
+        address: jobMarket,
+        abi: jobMarketAbi,
+        functionName: "postJob",
+        args: postArgs(newProof),
+      }),
+    ).rejects.toThrow();
+
+    // Rotate on-chain Registry public key as Super Admin.
+    const rotateHash = await send(SUPER_ADMIN, {
+      address: jobMarket,
+      abi: jobMarketAbi,
+      functionName: "setRegistryPublicKey",
+      args: [BigInt(rotatedPublicKey.ax), BigInt(rotatedPublicKey.ay)],
+      chain: null,
+    });
+    const rotateReceipt = await anvil.publicClient.getTransactionReceipt({ hash: rotateHash });
+    const [rotatedEvent] = parseEventLogs({
+      abi: jobMarketAbi,
+      eventName: "RegistryPublicKeyRotated",
+      logs: rotateReceipt.logs,
+    });
+    expect(rotatedEvent.args).toEqual({
+      registryAx: BigInt(rotatedPublicKey.ax),
+      registryAy: BigInt(rotatedPublicKey.ay),
+    });
+
+    // After rotation: old key proof is rejected and new key proof succeeds.
+    await expect(
+      anvil.publicClient.simulateContract({
+        account: CLIENT,
+        address: jobMarket,
+        abi: jobMarketAbi,
+        functionName: "postJob",
+        args: postArgs(oldProof),
+      }),
+    ).rejects.toThrow();
+
+    const postedHash = await send(CLIENT, {
+      address: jobMarket,
+      abi: jobMarketAbi,
+      functionName: "postJob",
+      args: postArgs(newProof),
+      chain: null,
+    });
+    const postedReceipt = await anvil.publicClient.getTransactionReceipt({ hash: postedHash });
+    const [postedEvent] = parseEventLogs({ abi: jobMarketAbi, eventName: "JobPosted", logs: postedReceipt.logs });
+    expect(postedEvent.args.client).toBe(CLIENT.address);
+    expect(postedEvent.args.vehicleCommitment).toBe(BigInt(newProof.vehicleCommitment));
   });
 });

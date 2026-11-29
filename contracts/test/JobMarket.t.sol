@@ -417,8 +417,12 @@ contract JobMarketTest is Test {
     function test_FeeConfigAndWindows() public view {
         assertEq(market.feeBps(), 1000);
         assertEq(market.treasury(), treasury);
-        assertEq(market.REPORT_WINDOW(), 3 minutes);
-        assertEq(market.AUTO_RELEASE_WINDOW(), 2 minutes);
+        assertEq(market.waveWindow(), 1 minutes);
+        assertEq(market.acceptWindow(), 5 minutes);
+        assertEq(market.reportWindow(), 3 minutes);
+        assertEq(market.autoReleaseWindow(), 2 minutes);
+        assertEq(market.MIN_WINDOW(), 1 minutes);
+        assertEq(market.MAX_WINDOW(), 30 days);
     }
 
     function test_AcceptJobSetsReportDeadline() public {
@@ -727,5 +731,298 @@ contract JobMarketTest is Test {
         job = market.getJob(jobId);
         assertEq(uint8(job.status), uint8(JobMarket.JobStatus.Assigned));
         assertEq(job.reportDeadline, block.timestamp + 3 minutes);
+    }
+
+    function test_RevertWhen_ConstructorTreasuryIsZero() public {
+        vm.expectRevert(JobMarket.ZeroTreasuryAddress.selector);
+        new JobMarket(meurc, verifier, registry, F.REGISTRY_AX, F.REGISTRY_AY, superAdmin, address(0));
+    }
+
+    function test_OnlySuperAdminSetsFee() public {
+        bytes32 role = market.SUPER_ADMIN();
+        vm.prank(stranger);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, stranger, role)
+        );
+        market.setFee(500, makeAddr("newTreasury"));
+    }
+
+    function test_RevertWhen_FeeExceedsMaxFeeBps() public {
+        assertEq(market.MAX_FEE_BPS(), 2000);
+        vm.prank(superAdmin);
+        vm.expectRevert(JobMarket.InvalidFeeBps.selector);
+        market.setFee(2001, treasury);
+    }
+
+    function test_RevertWhen_SetFeeWithZeroTreasury() public {
+        vm.prank(superAdmin);
+        vm.expectRevert(JobMarket.ZeroTreasuryAddress.selector);
+        market.setFee(1000, address(0));
+    }
+
+    function test_SuperAdminUpdatesFeeAndTreasuryForSubsequentPayouts() public {
+        address newTreasury = makeAddr("newTreasury");
+
+        vm.expectEmit(false, false, false, true, address(market));
+        emit JobMarket.FeeUpdated(500, newTreasury);
+        vm.prank(superAdmin);
+        market.setFee(500, newTreasury);
+
+        assertEq(market.feeBps(), 500);
+        assertEq(market.treasury(), newTreasury);
+
+        uint256 jobId = _reportedJob();
+        uint256 assessorBefore = meurc.balanceOf(assessor);
+        vm.prank(client);
+        market.confirmJob(jobId);
+
+        assertEq(meurc.balanceOf(assessor), assessorBefore + 95 * 10 ** 6);
+        assertEq(meurc.balanceOf(newTreasury), 5 * 10 ** 6);
+        assertEq(meurc.balanceOf(treasury), 0);
+
+        // Boundary fees: 0% and 20% both succeed.
+        vm.startPrank(superAdmin);
+        market.setFee(0, newTreasury);
+        assertEq(market.feeBps(), 0);
+        market.setFee(2000, newTreasury);
+        assertEq(market.feeBps(), 2000);
+        vm.stopPrank();
+    }
+
+    function test_OnlySuperAdminSetsWindows() public {
+        bytes32 role = market.SUPER_ADMIN();
+        vm.prank(stranger);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, stranger, role)
+        );
+        market.setWindows(15 minutes, 24 hours, 5 days, 72 hours);
+    }
+
+    function test_RevertWhen_AnyWindowIsOutOfBounds() public {
+        vm.startPrank(superAdmin);
+
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(59, 5 minutes, 3 minutes, 2 minutes);
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(30 days + 1, 5 minutes, 3 minutes, 2 minutes);
+
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(1 minutes, 59, 3 minutes, 2 minutes);
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(1 minutes, 30 days + 1, 3 minutes, 2 minutes);
+
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(1 minutes, 5 minutes, 59, 2 minutes);
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(1 minutes, 5 minutes, 30 days + 1, 2 minutes);
+
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(1 minutes, 5 minutes, 3 minutes, 59);
+        vm.expectRevert(JobMarket.InvalidWindow.selector);
+        market.setWindows(1 minutes, 5 minutes, 3 minutes, 30 days + 1);
+
+        // Exact min and max boundaries succeed.
+        market.setWindows(1 minutes, 1 minutes, 1 minutes, 1 minutes);
+        market.setWindows(30 days, 30 days, 30 days, 30 days);
+        vm.stopPrank();
+    }
+
+    function test_SuperAdminUpdatesWindowsAppliedToNewJobsAndLifecycle() public {
+        vm.expectEmit(false, false, false, true, address(market));
+        emit JobMarket.WindowsUpdated(15 minutes, 24 hours, 5 days, 72 hours);
+        vm.prank(superAdmin);
+        market.setWindows(15 minutes, 24 hours, 5 days, 72 hours);
+
+        assertEq(market.waveWindow(), 15 minutes);
+        assertEq(market.acceptWindow(), 24 hours);
+        assertEq(market.reportWindow(), 5 days);
+        assertEq(market.autoReleaseWindow(), 72 hours);
+
+        // postJob uses updated acceptWindow.
+        uint256 jobId = _postAsClient();
+        assertEq(market.getJob(jobId).acceptDeadline, block.timestamp + 24 hours);
+
+        // acceptJob uses updated reportWindow.
+        bytes32[] memory proof = _publishInvite(jobId);
+        vm.prank(assessor);
+        market.acceptJob(jobId, proof);
+        assertEq(market.getJob(jobId).reportDeadline, block.timestamp + 5 days);
+
+        // reclaimMissed(reopen = true) uses updated acceptWindow.
+        vm.warp(market.getJob(jobId).reportDeadline);
+        vm.prank(client);
+        market.reclaimMissed(jobId, true);
+        assertEq(market.getJob(jobId).acceptDeadline, block.timestamp + 24 hours);
+
+        // Re-accept and submit report; openDispute & claimAutoRelease use updated autoReleaseWindow.
+        proof = _publishInvite(jobId);
+        vm.prank(assessor);
+        market.acceptJob(jobId, proof);
+        vm.prank(assessor);
+        market.submitReport(jobId, REPORT_HASH, REPORT_CID);
+        uint256 submittedAt = market.getJob(jobId).reportSubmittedAt;
+
+        vm.warp(submittedAt + 72 hours - 1);
+        vm.prank(assessor);
+        vm.expectRevert(JobMarket.AutoReleaseWindowOpen.selector);
+        market.claimAutoRelease(jobId);
+
+        vm.warp(submittedAt + 72 hours);
+        vm.prank(client);
+        vm.expectRevert(JobMarket.AutoReleaseWindowClosed.selector);
+        market.openDispute(jobId);
+
+        vm.prank(assessor);
+        market.claimAutoRelease(jobId);
+        assertEq(uint8(market.getJob(jobId).status), uint8(JobMarket.JobStatus.Completed));
+    }
+
+    uint256 internal constant BN254_SCALAR_FIELD =
+        21888242871839275222246405745257275088548364400416034343698204186575808495617;
+
+    function test_RevertWhen_ConstructorRegistryKeyIsInvalid() public {
+        vm.expectRevert(JobMarket.InvalidRegistryPublicKey.selector);
+        new JobMarket(meurc, verifier, registry, 0, 0, superAdmin, treasury);
+
+        vm.expectRevert(JobMarket.InvalidRegistryPublicKey.selector);
+        new JobMarket(meurc, verifier, registry, BN254_SCALAR_FIELD, 1, superAdmin, treasury);
+
+        vm.expectRevert(JobMarket.InvalidRegistryPublicKey.selector);
+        new JobMarket(meurc, verifier, registry, 1, BN254_SCALAR_FIELD, superAdmin, treasury);
+    }
+
+    function test_OnlySuperAdminRotatesRegistryPublicKey() public {
+        bytes32 role = market.SUPER_ADMIN();
+        vm.prank(stranger);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, stranger, role)
+        );
+        market.setRegistryPublicKey(1, 2);
+    }
+
+    function test_RevertWhen_RegistryPublicKeyIsInvalid() public {
+        assertEq(market.SNARK_SCALAR_FIELD(), BN254_SCALAR_FIELD);
+        vm.startPrank(superAdmin);
+
+        vm.expectRevert(JobMarket.InvalidRegistryPublicKey.selector);
+        market.setRegistryPublicKey(0, 0);
+
+        vm.expectRevert(JobMarket.InvalidRegistryPublicKey.selector);
+        market.setRegistryPublicKey(BN254_SCALAR_FIELD, 1);
+
+        vm.expectRevert(JobMarket.InvalidRegistryPublicKey.selector);
+        market.setRegistryPublicKey(1, BN254_SCALAR_FIELD);
+
+        // Single-zero and max-in-field boundary points are valid field coordinates.
+        market.setRegistryPublicKey(BN254_SCALAR_FIELD - 1, 0);
+        market.setRegistryPublicKey(0, BN254_SCALAR_FIELD - 1);
+        vm.stopPrank();
+    }
+
+    function test_RotateRegistryPublicKeySwitchesAcceptedProofKey() public {
+        // Start with a different Registry key: the fixture proof (signed by F.REGISTRY_AX/AY) is rejected.
+        JobMarket rotated =
+            new JobMarket(meurc, verifier, registry, F.REGISTRY_AX + 1, F.REGISTRY_AY, superAdmin, treasury);
+        vm.prank(client);
+        meurc.approve(address(rotated), type(uint256).max);
+
+        vm.prank(client);
+        vm.expectRevert(JobMarket.InvalidOwnershipProof.selector);
+        _post(rotated, F.CATEGORY, F.VEHICLE_COMMITMENT);
+
+        // Rotate to the fixture's Registry key: the proof is now accepted.
+        vm.expectEmit(false, false, false, true, address(rotated));
+        emit JobMarket.RegistryPublicKeyRotated(F.REGISTRY_AX, F.REGISTRY_AY);
+        vm.prank(superAdmin);
+        rotated.setRegistryPublicKey(F.REGISTRY_AX, F.REGISTRY_AY);
+        assertEq(rotated.registryAx(), F.REGISTRY_AX);
+        assertEq(rotated.registryAy(), F.REGISTRY_AY);
+
+        vm.prank(client);
+        uint256 jobId = _post(rotated, F.CATEGORY, F.VEHICLE_COMMITMENT);
+        assertEq(jobId, 1);
+
+        // Rotate away again: proofs signed by the old key are now rejected.
+        vm.prank(superAdmin);
+        rotated.setRegistryPublicKey(F.REGISTRY_AX + 2, F.REGISTRY_AY);
+
+        vm.prank(client);
+        vm.expectRevert(JobMarket.InvalidOwnershipProof.selector);
+        _post(rotated, F.CATEGORY, F.VEHICLE_COMMITMENT);
+    }
+
+    function test_RevertWhen_SetCategoryPriceOutOfRange() public {
+        assertEq(market.CATEGORY_COUNT(), 14);
+        vm.prank(superAdmin);
+        vm.expectRevert(abi.encodeWithSelector(JobMarket.InvalidCategory.selector, uint8(14)));
+        market.setCategoryPrice(14, 100 * 10 ** 6);
+    }
+
+    function test_OnlySuperAdminSetsCategoryPricesInBatch() public {
+        bytes32 role = market.SUPER_ADMIN();
+        uint8[] memory categories = new uint8[](1);
+        uint256[] memory prices = new uint256[](1);
+        categories[0] = 0;
+        prices[0] = 150 * 10 ** 6;
+
+        vm.prank(stranger);
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, stranger, role)
+        );
+        market.setCategoryPrices(categories, prices);
+    }
+
+    function test_RevertWhen_SetCategoryPricesLengthMismatch() public {
+        uint8[] memory categories = new uint8[](2);
+        uint256[] memory prices = new uint256[](1);
+        categories[0] = 0;
+        categories[1] = 1;
+        prices[0] = 150 * 10 ** 6;
+
+        vm.prank(superAdmin);
+        vm.expectRevert(JobMarket.ArrayLengthMismatch.selector);
+        market.setCategoryPrices(categories, prices);
+    }
+
+    function test_RevertWhen_SetCategoryPricesContainsOutOfRangeCategory() public {
+        uint8[] memory categories = new uint8[](2);
+        uint256[] memory prices = new uint256[](2);
+        categories[0] = 0;
+        categories[1] = 14;
+        prices[0] = 150 * 10 ** 6;
+        prices[1] = 200 * 10 ** 6;
+
+        vm.prank(superAdmin);
+        vm.expectRevert(abi.encodeWithSelector(JobMarket.InvalidCategory.selector, uint8(14)));
+        market.setCategoryPrices(categories, prices);
+        // Reverted atomically: category 0 keeps its original price.
+        assertEq(market.categoryPrice(0), CAR_PRICE);
+    }
+
+    function test_SuperAdminBatchUpdatesCategoryPrices() public {
+        uint8[] memory categories = new uint8[](3);
+        uint256[] memory prices = new uint256[](3);
+        categories[0] = 0;
+        categories[1] = 7;
+        categories[2] = 13;
+        prices[0] = 150 * 10 ** 6;
+        prices[1] = 350 * 10 ** 6;
+        prices[2] = 400 * 10 ** 6;
+
+        vm.expectEmit(true, false, false, true, address(market));
+        emit JobMarket.CategoryPriceSet(0, 150 * 10 ** 6);
+        vm.expectEmit(true, false, false, true, address(market));
+        emit JobMarket.CategoryPriceSet(7, 350 * 10 ** 6);
+        vm.expectEmit(true, false, false, true, address(market));
+        emit JobMarket.CategoryPriceSet(13, 400 * 10 ** 6);
+        vm.prank(superAdmin);
+        market.setCategoryPrices(categories, prices);
+
+        assertEq(market.categoryPrice(0), 150 * 10 ** 6);
+        assertEq(market.categoryPrice(7), 350 * 10 ** 6);
+        assertEq(market.categoryPrice(13), 400 * 10 ** 6);
+
+        uint256 jobId = _postAsClient();
+        assertEq(market.getJob(jobId).price, 150 * 10 ** 6);
     }
 }

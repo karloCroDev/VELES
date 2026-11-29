@@ -107,7 +107,7 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
                     <p className="truncate type-body-xs text-ink">{job.report.fileName}</p>
                     <p className="type-caption-sm text-mute">{job.report.meta}</p>
                   </div>
-                  <TxLink hash={job.report.txHash} />
+                  {job.report.txHash ? <TxLink hash={job.report.txHash} /> : null}
                 </div>
                 <ReportDownload jobId={job.id} fileName={job.report.fileName} />
                 {job.status === "Izvještaj predan" && job.report.submittedAt ? (
@@ -115,6 +115,7 @@ export default async function ClientJobDetailPage({ params }: { params: Params }
                     jobId={job.id}
                     submittedAt={job.report.submittedAt}
                     payoutLabel={formatMeurc(assessorPayout)}
+                    autoReleaseWindow={job.autoReleaseWindow}
                   />
                 ) : null}
                 {job.status === "U sporu" ? (

@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACCEPT_WINDOW_SECONDS, AUTO_RELEASE_WINDOW_SECONDS, REPORT_WINDOW_SECONDS, jobMarketAbi } from "@/lib/job-market";
+import {
+  ACCEPT_WINDOW_SECONDS,
+  AUTO_RELEASE_WINDOW_SECONDS,
+  REPORT_WINDOW_SECONDS,
+  WAVE_WINDOW_SECONDS,
+  jobMarketAbi,
+} from "@/lib/job-market";
 
 type AbiEntry = { type: string; name?: string };
 
@@ -37,8 +43,10 @@ describe("jobMarketAbi", () => {
         "reclaimMissed",
         "feeBps",
         "treasury",
-        "REPORT_WINDOW",
-        "AUTO_RELEASE_WINDOW",
+        "waveWindow",
+        "acceptWindow",
+        "reportWindow",
+        "autoReleaseWindow",
         "ReportSubmitted",
         "JobCompleted",
         "DisputeOpened",
@@ -48,8 +56,43 @@ describe("jobMarketAbi", () => {
     );
   });
 
+  it("covers Super Admin configuration setters, getters, events and errors", () => {
+    const names = jobMarketAbi.map((entry) => entry.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "MAX_FEE_BPS",
+        "MIN_WINDOW",
+        "MAX_WINDOW",
+        "CATEGORY_COUNT",
+        "SNARK_SCALAR_FIELD",
+        "waveWindow",
+        "acceptWindow",
+        "reportWindow",
+        "autoReleaseWindow",
+        "setFee",
+        "setWindows",
+        "setRegistryPublicKey",
+        "setCategoryPrice",
+        "setCategoryPrices",
+        "FeeUpdated",
+        "WindowsUpdated",
+        "RegistryPublicKeyRotated",
+        "CategoryPriceSet",
+        "UnpricedCategory",
+        "InvalidFeeBps",
+        "ZeroTreasuryAddress",
+        "InvalidWindow",
+        "InvalidRegistryPublicKey",
+        "InvalidCategory",
+        "ArrayLengthMismatch",
+      ]),
+    );
+  });
+
   it("mirrors the on-chain demo windows", () => {
-    // Values from GitHub issue #22: accept 5 min, report 3 min, auto-release 2 min.
-    expect([ACCEPT_WINDOW_SECONDS, REPORT_WINDOW_SECONDS, AUTO_RELEASE_WINDOW_SECONDS]).toEqual([300, 180, 120]);
+    // Default demo values: wave 1 min, accept 5 min, report 3 min, auto-release 2 min.
+    expect([WAVE_WINDOW_SECONDS, ACCEPT_WINDOW_SECONDS, REPORT_WINDOW_SECONDS, AUTO_RELEASE_WINDOW_SECONDS]).toEqual([
+      60, 300, 180, 120,
+    ]);
   });
 });
