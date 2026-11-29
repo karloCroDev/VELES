@@ -9,19 +9,24 @@ import { formatHrDate } from "@/lib/utils";
 import { geocode } from "@/server/adapters/nominatim";
 import { getJobMarketAddress, getPublicClient } from "@/server/chain";
 import { prisma } from "@/server/db";
-import { JobNotFoundError } from "@/server/job-access";
+import { JobAccessDeniedError, JobNotFoundError } from "@/server/job-access";
 import { advanceJobWaves } from "@/server/matcher";
 import { requireAuthSession } from "@/server/siwe-session";
 
 /** Encrypted description + photos (10 × 10 MB JPG/PNG, base64-inflated) must fit. */
 export const MAX_ENCRYPTED_UPLOAD_BYTES = 150 * 1024 * 1024;
 
+const txHashSchema = z.string().refine((v) => isHash(v), "Invalid transaction hash") as z.ZodType<`0x${string}`>;
+// Raw AES-256 key: 32 bytes = 44 base64 characters.
+const aesKeySchema = z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid AES-256 key");
+
 export const recordSchema = z.object({
-  txHash: z.string().refine((v) => isHash(v), "Invalid transaction hash") as z.ZodType<`0x${string}`>,
+  txHash: txHashSchema,
   location: z.string().trim().min(3).max(200),
-  // Raw AES-256 key: 32 bytes = 44 base64 characters.
-  descriptionKey: z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid AES-256 key"),
+  descriptionKey: aesKeySchema,
 });
+
+export const disputeReasonSchema = z.string().trim().min(3).max(2000);
 
 /**
  * Verifies a `postJob` receipt on chain and stores the off-chain Job data (location, AES key)
@@ -114,6 +119,67 @@ export async function readAndSyncJob(onChainJobId: number) {
     }
   });
   return { ...job, status, assessorAddress };
+}
+
+/**
+ * Verifies a `submitReport` receipt for the Job, emitted by the session Assessor (the on-chain
+ * `job.assessor`), and stores the Assessment Report key with the CID and hash from the event.
+ * The key is never stored without a valid receipt; repeat calls keep the first key.
+ */
+export async function recordSubmittedReport(
+  token: string | null | undefined,
+  onChainJobId: number,
+  txHash: string,
+  reportKey: string
+): Promise<{ onChainJobId: number; status: JobStatus }> {
+  const { address } = await requireAuthSession(token);
+  const hash = txHashSchema.parse(txHash);
+  const key = aesKeySchema.parse(reportKey);
+  const jobMarket = getJobMarketAddress();
+
+  const receipt = await getPublicClient().getTransactionReceipt({ hash });
+  const submitted = parseEventLogs({
+    abi: jobMarketAbi,
+    eventName: "ReportSubmitted",
+    logs: receipt.status === "success" ? receipt.logs.filter((log) => isAddressEqual(log.address, jobMarket)) : [],
+  }).find((log) => log.args.jobId === BigInt(onChainJobId));
+  if (!submitted) {
+    throw new Error("Transaction did not emit ReportSubmitted for this Job from JobMarket");
+  }
+  const onChain = await readAndSyncJob(onChainJobId);
+  if (
+    !isAddressEqual(submitted.args.assessor, address) ||
+    !onChain.assessorAddress ||
+    !isAddressEqual(onChain.assessorAddress, address)
+  ) {
+    throw new JobAccessDeniedError("Only the Job's Assessor can record its Assessment Report");
+  }
+  if (!(await prisma.job.findUnique({ where: { onChainJobId } }))) throw new JobNotFoundError();
+  await prisma.job.updateMany({
+    where: { onChainJobId, reportKey: null },
+    data: { reportKey: key, reportCid: submitted.args.reportCid, reportHash: submitted.args.reportHash },
+  });
+  return { onChainJobId, status: onChain.status };
+}
+
+/** The Job's Client records why it opened the dispute, once the chain shows the Job as Disputed. Off-chain only. */
+export async function recordDisputeReason(
+  token: string | null | undefined,
+  onChainJobId: number,
+  reason: string
+): Promise<{ onChainJobId: number; disputeReason: string }> {
+  const { address } = await requireAuthSession(token);
+  const disputeReason = disputeReasonSchema.parse(reason);
+  const onChain = await readAndSyncJob(onChainJobId);
+  if (!isAddressEqual(onChain.client, address)) {
+    throw new JobAccessDeniedError("Only the Job's Client can record the dispute reason");
+  }
+  if (onChain.status !== "DISPUTED") {
+    throw new JobAccessDeniedError("The Job is not Disputed on chain");
+  }
+  const { count } = await prisma.job.updateMany({ where: { onChainJobId }, data: { disputeReason } });
+  if (!count) throw new JobNotFoundError();
+  return { onChainJobId, disputeReason };
 }
 
 /** Mirrors the on-chain Job status into PostgreSQL (e.g. after `cancelJob`, `acceptJob`, `expireJob`). */
