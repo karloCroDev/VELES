@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as snarkjs from "snarkjs";
+import { zeroAddress } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { prisma } from "@/server/db";
 import {
@@ -77,7 +78,8 @@ beforeAll(async () => {
   anvil = await startAnvil();
   const meurc = await deploy("MockEURC");
   const verifier = await deploy("OwnershipCredentialVerifier");
-  const jobMarket = await deploy("JobMarket", [meurc, verifier, 1n, 2n, SUPER_ADMIN.address]);
+  // Only the SUPER_ADMIN role is read here, so no AssessorRegistry is wired in.
+  const jobMarket = await deploy("JobMarket", [meurc, verifier, zeroAddress, 1n, 2n, SUPER_ADMIN.address]);
 
   vi.stubEnv("CHAIN_ID", "31337");
   vi.stubEnv("ANVIL_RPC_URL", anvil.rpcUrl);
