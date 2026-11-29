@@ -166,7 +166,8 @@ export function toApplicationInput(
 
 /* ------------------------------------------------------------------ JSON backup of assessorSecret + Credential */
 
-const credentialSchema = z.object({
+// Typed against `IssuedAssessorCredential` so the hand-written shape cannot drift from it.
+const credentialSchema: z.ZodType<IssuedAssessorCredential> = z.object({
   name: z.string(),
   categories: z.number().int(),
   expiry: z.number().int(),
